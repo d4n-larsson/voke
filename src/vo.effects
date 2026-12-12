@@ -273,6 +273,7 @@ tests/decisions.vo:test "reasons: new, no outputs, input changed and input will 
 tests/decisions.vo:test "reasons: rule changed, env changed, tool changed, output missing and output modified" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "timestamps: a file is hashed again when its time or size changed, and not read while both stay" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "tool and env: a changed project tool and a changed, set and unset env value rerun the step" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "tool: a program named by a path outside the project is hashed, and a change to it reruns the step" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:error_events pure
 tests/errors.vo:expect_error uses file.read, file.write, process("sh")
 tests/errors.vo:test "error: 2,000 instances missing an input at one place are checked in under 5 s" uses file.read("tmp/"), file.write("tmp/"), process("sh")

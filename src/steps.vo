@@ -40,20 +40,28 @@ export fn hash_of(ctx: Ctx, p: str) -> str uses file.read {
 
 const find_script = "set -f; IFS=:; for d in $PATH; do f=\"${d:-.}/$1\"; if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf %s \"$f\" >&2; exec cat -- \"$f\"; fi; done; exit 127";
 
+# A program outside the project, which voke may not read itself, is read by sh.
+const read_script = "printf %s \"$1\" >&2; exec cat -- \"$1\"";
+
 fn text_of(b: bytes) -> str {
     return value_or(bytes.to_text(b), "");
 }
 
 # The program of a step, resolved as a shell would, with the hash of its content.
 export fn tool_of(ctx: Ctx, program: str) -> fingerprint.FileHash uses file.read, process("sh") {
-    if text.contains(program, "/") {
+    let named = text.contains(program, "/");
+    if named and paths.valid(program) {
         return new fingerprint.FileHash { path: program, hash: hash_of(ctx, program) };
     }
     if has(ctx.tools, program) {
         return ctx.tools[program];
     }
     var found = new fingerprint.FileHash { path: program, hash: "" };
-    let argv = ["-c", find_script, "sh", program];
+    var script = find_script;
+    if named {
+        set script = read_script;
+    }
+    let argv = ["-c", script, "sh", program];
     match process.run_with_bytes(
         "sh",
         argv,

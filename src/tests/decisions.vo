@@ -261,3 +261,25 @@ test "output: every JSON line voke writes has the schema version v 1"
         expect_eq(value_or(json.int_field(e, "v"), 0), 1);
     }
 }
+
+test "tool: a program named by a path outside the project is hashed, and a change to it reruns the step"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule a {\n    out = [\"a.out\"]\n    run = [\"TOOL\"]\n}\nrule all {\n    in = [\"a.out\"]\n}\n";
+    harness.fresh("outtool", [
+        ["p/Vokefile", src],
+        ["tool/gen.sh", "#!/bin/sh\nprintf v1 > a.out\n"]
+    ]);
+    let _ = harness.sh_in(
+        "outtool",
+        [],
+        "chmod +x tool/gen.sh && sed -i \"s|TOOL|$PWD/tool/gen.sh|\" p/Vokefile"
+    );
+    let build = "cd p && exec ../../../voke build --json";
+    let first = harness.sh_in("outtool", [], build);
+    expect_eq(first.code, 0);
+    expect_eq(harness.get("outtool", "p/a.out"), "v1");
+    expect_eq(harness.statuses(harness.sh_in("outtool", [], build).stdout)["a"], "uptodate");
+    harness.put("outtool", "tool/gen.sh", "#!/bin/sh\nprintf v2 > a.out\n");
+    expect_eq(harness.statuses(harness.sh_in("outtool", [], build).stdout)["a"], "ran");
+    expect_eq(harness.get("outtool", "p/a.out"), "v2");
+}
