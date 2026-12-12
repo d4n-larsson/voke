@@ -1,0 +1,257 @@
+import build;
+import cli;
+import fingerprint;
+import graph;
+import help;
+import paths;
+import project;
+import report;
+import steps;
+import store;
+import syntax;
+
+fn diag_text(file: str, d: syntax.Diag) -> str {
+    var text = d.text;
+    if d.suggestion != "" {
+        set text = text + " (did you mean `" + d.suggestion + "`?)";
+    }
+    if d.pos.line == 0 {
+        return "error: " + text;
+    }
+    return format("{}:{}:{}: error: {}", file, d.pos.line, d.pos.col, text);
+}
+
+# The exit status for errors: 2 when the command line is wrong, 3 when the build file is, 4 when
+# voke could not read or write its own state.
+fn status_of(ds: list[syntax.Diag]) -> int {
+    let cmd = ["usage", "override", "unknown-target", "no-build-file", "no-last-build"];
+    if any(ds, fn(d) => any(cmd, fn(k) => k == d.kind)) {
+        return 2;
+    }
+    if any(ds, fn(d) => d.kind != "io") {
+        return 3;
+    }
+    return 4;
+}
+
+# Reports errors, as JSON lines on stdout or as text on stderr, and gives the exit status.
+fn fail(json: bool, file: str, ds: list[syntax.Diag]) -> int uses console {
+    for d in ds {
+        if json {
+            print(report.error_json(file, d));
+        } else {
+            eprint(diag_text(file, d));
+        }
+    }
+    return status_of(ds);
+}
+
+test "exit status: the command line first, then the build file, then voke's own state" {
+    let file_err = syntax.diag(new syntax.Pos { line: 1, col: 1 }, "type", "t");
+    expect_eq(status_of([syntax.nowhere("override", "o"), file_err]), 2);
+    expect_eq(status_of([file_err]), 3);
+    expect_eq(status_of([syntax.nowhere("io", "damaged")]), 4);
+}
+
+fn project_root(file: str) -> str {
+    let d = paths.dir(file);
+    if d == "." {
+        return "";
+    }
+    return d + "/";
+}
+
+# The graph's edges among the needed steps, discovered inputs included.
+fn edges(ctx: steps.Ctx, marks: list[bool]) -> list[list[str]] {
+    let g = ctx.g;
+    let seen = new map[str, bool];
+    let out = new list[list[str]];
+    for b, needed in marks {
+        if not needed {
+            continue;
+        }
+        let from = slice(g.deps[b], 0, len(g.deps[b]));
+        match steps.prev(ctx, g.insts[b].name) {
+            case some(e) {
+                for f in e.obs.disc {
+                    let m = graph.maker_of(g, f.path);
+                    if m >= 0 and m != b {
+                        push(from, m);
+                    }
+                }
+            }
+            case none {
+            }
+        }
+        for a in from {
+            let key = g.insts[a].name + "\n" + g.insts[b].name;
+            if not has(seen, key) {
+                set seen[key] = true;
+                push(out, [g.insts[a].name, g.insts[b].name]);
+            }
+        }
+    }
+    return out;
+}
+
+fn nodes(g: graph.Graph, marks: list[bool]) -> list[str] {
+    let out = new list[str];
+    for i, needed in marks {
+        if needed {
+            push(out, g.insts[i].name);
+        }
+    }
+    return out;
+}
+
+fn absolute_root(ctx: steps.Ctx, marks: list[bool]) -> str uses file.read, process("sh") {
+    let wants = any(graph.topo_order(ctx.g, marks), fn(i) => ctx.g.insts[i].depfile != "");
+    if not wants {
+        return "";
+    }
+    match store.sh("pwd -P", [], ctx.path_var, store.dir_arg(ctx.root)) {
+        case ok(o) {
+            return trim(o.stdout);
+        }
+        case err(_) {
+            return "";
+        }
+    }
+}
+
+# The steps and edges of `voke graph --json`, one line per step, sorted by name.
+fn node_lines(ctx: steps.Ctx, marks: list[bool]) -> str {
+    let deps = new map[str, list[str]];
+    let users = new map[str, list[str]];
+    for name in nodes(ctx.g, marks) {
+        set deps[name] = new list[str];
+        set users[name] = new list[str];
+    }
+    for e in edges(ctx, marks) {
+        push(deps[e[1]], e[0]);
+        push(users[e[0]], e[1]);
+    }
+    let names = nodes(ctx.g, marks);
+    sort(names);
+    var out = "";
+    for name in names {
+        let inst = ctx.g.insts[ctx.g.by_name[name]];
+        var disc = new list[str];
+        match steps.prev(ctx, name) {
+            case some(e) {
+                set disc = map(e.obs.disc, fn(f) => f.path);
+            }
+            case none {
+            }
+        }
+        sort(deps[name]);
+        sort(users[name]);
+        set out = out + report.node_json(inst, disc, deps[name], users[name]) + "\n";
+    }
+    return out;
+}
+
+# Prints the JSON lines of the last build that ended here.
+fn last(opts: cli.Opts, root: str) -> int uses console, file.read {
+    match store.read_last(root) {
+        case some(s) {
+            write(s);
+            return 0;
+        }
+        case none {
+            let e = syntax.nowhere("no-last-build", "no build has ended here yet");
+            return fail(opts.json, opts.file, [e]);
+        }
+    }
+}
+
+# A build file from before voke kept its state in .voke/ is named .voke.
+const old_name = "a file .voke is in the way of voke's state directory .voke/: rename it to Vokefile";
+
+fn run_command(opts: cli.Opts) -> result[int]
+    uses console, file.read, file.write, file.delete, clock, env, process("sh") {
+    let root = project_root(opts.file);
+    if store.is_file(root + ".voke") {
+        return ok(fail(opts.json, opts.file, [syntax.nowhere("io", old_name)]));
+    }
+    if opts.command == "last" {
+        return ok(last(opts, root));
+    }
+    match project.load(root, opts.file, opts.overrides) {
+        case ok(g) {
+            if opts.command == "check" {
+                return ok(0);
+            }
+            var marks = new list[bool];
+            match graph.needed(g, opts.targets) {
+                case ok(m) {
+                    set marks = m;
+                }
+                case err(d) {
+                    return ok(fail(opts.json, opts.file, [d]));
+                }
+            }
+            let ctx = new steps.Ctx {
+                root: root,
+                g: g,
+                entries: try store.load(root, opts.command == "build" and not opts.dry),
+                memo: new map[str, str],
+                tools: new map[str, fingerprint.FileHash],
+                path_var: value_or(env("PATH"), "/usr/bin:/bin"),
+                abs_root: "",
+                rebuilt: new map[str, bool],
+                stamps: store.load_stamps(root),
+                started: now_ms()
+            };
+            if opts.command == "graph" {
+                if opts.json {
+                    write(node_lines(ctx, marks));
+                } else {
+                    write(report.dot(nodes(g, marks), edges(ctx, marks)));
+                }
+                return ok(0);
+            }
+            set ctx.abs_root = absolute_root(ctx, marks);
+            if opts.dry {
+                return ok(build.dry_run(ctx, opts, marks));
+            }
+            let code = try build.run(ctx, opts, marks);
+            if any(keys(ctx.stamps), fn(p) => ctx.stamps[p].seen == ctx.started) {
+                try store.save_stamps(root, ctx.stamps);
+            }
+            return ok(code);
+        }
+        case err(ds) {
+            return ok(fail(opts.json, opts.file, ds));
+        }
+    }
+}
+
+fn main()
+    uses console, file.read("./"), file.write("./"), file.delete("./"), clock, env, process("sh") {
+    let argv = args();
+    let json = any(argv, fn(a) => a == "--json");
+    match cli.parse(argv) {
+        case ok(opts) {
+            if opts.command == "help" {
+                write(help.page());
+                exit(0);
+            }
+            match run_command(opts) {
+                case ok(code) {
+                    exit(code);
+                }
+                case err(e) {
+                    exit(fail(json, opts.file, [syntax.nowhere("io", e)]));
+                }
+            }
+        }
+        case err(u) {
+            if json {
+                exit(fail(true, "", [syntax.nowhere("usage", u)]));
+            }
+            eprint(cli.usage + "\nerror: " + u);
+            exit(status_of([syntax.nowhere("usage", u)]));
+        }
+    }
+}

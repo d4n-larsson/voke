@@ -1,0 +1,370 @@
+import paths;
+import syntax;
+
+export variant Value {
+    s(str);
+    b(bool);
+    l(list[str]);
+}
+
+# One step of the build: a rule, or one element of a rule's `for`.
+export record Inst {
+    name: str;
+    rule: str;
+    rule_pos: syntax.Pos;
+    inputs: list[str];
+    in_pos: syntax.Pos;
+    outputs: list[str];
+    out_pos: syntax.Pos;
+    run: list[str];
+    env: list[str];
+    depfile: str;
+    pool: str;
+    sandbox: bool;
+}
+
+export record Program {
+    insts: list[Inst];
+    pools: map[str, int];
+    globbed: list[str];
+}
+
+record Ctx[E: effects] {
+    globals: map[str, Value];
+    rule_outs: map[str, list[str]];
+    glob: fn(str) -> list[str] uses E;
+    excluded: map[str, bool];
+    prog: Program;
+}
+
+fn as_str(v: Value) -> str {
+    match v {
+        case s(x) {
+            return x;
+        }
+        case b(x) {
+            return str(x);
+        }
+        case l(x) {
+            return join(x, " ");
+        }
+    }
+}
+
+fn as_list(v: Value) -> list[str] {
+    match v {
+        case l(x) {
+            return x;
+        }
+        case s(x) {
+            return [x];
+        }
+        case b(_) {
+            return new list[str];
+        }
+    }
+}
+
+fn call[E: effects](
+    ctx: Ctx[uses E],
+    name: str,
+    arg: str,
+    pos: syntax.Pos
+) -> result[Value, syntax.Diag] uses E {
+    match name {
+        case "glob" {
+            let all_found = ctx.glob(arg);
+            for p in all_found {
+                push(ctx.prog.globbed, p);
+            }
+            return ok(Value.l(filter(all_found, fn(p) => not has(ctx.excluded, p))));
+        }
+        case "outputs" {
+            if not has(ctx.rule_outs, arg) {
+                let d = syntax.diag(
+                    pos,
+                    "undefined",
+                    "undefined: " + arg + " (outputs() needs a rule defined earlier)"
+                );
+                return err(syntax.suggest(d, arg, keys(ctx.rule_outs)));
+            }
+            return ok(Value.l(slice(ctx.rule_outs[arg], 0, len(ctx.rule_outs[arg]))));
+        }
+        case "stem" {
+            return ok(Value.s(paths.stem(arg)));
+        }
+        case "dir" {
+            return ok(Value.s(paths.dir(arg)));
+        }
+        else {
+            return ok(Value.s(paths.base(arg)));
+        }
+    }
+}
+
+fn eval_expr[E: effects](
+    ctx: Ctx[uses E],
+    locals: map[str, Value],
+    e: syntax.Expr
+) -> result[Value, syntax.Diag] uses E {
+    match e {
+        case lit_str(x) {
+            return ok(Value.s(x.value));
+        }
+        case lit_bool(x) {
+            return ok(Value.b(x.value));
+        }
+        case list_lit(x) {
+            let out = new list[str];
+            for item in x.items {
+                for p in as_list(try eval_expr(ctx, locals, item)) {
+                    push(out, p);
+                }
+            }
+            return ok(Value.l(out));
+        }
+        case name_ref(x) {
+            if has(locals, x.name) {
+                return ok(locals[x.name]);
+            }
+            return ok(ctx.globals[x.name]);
+        }
+        case call(x) {
+            let arg = as_str(try eval_expr(ctx, locals, x.args[0]));
+            return call(ctx, x.name, arg, x.pos);
+        }
+        case plus(x) {
+            let a = try eval_expr(ctx, locals, x.left);
+            let b = try eval_expr(ctx, locals, x.right);
+            match a {
+                case s(sa) {
+                    return ok(Value.s(sa + as_str(b)));
+                }
+                case b(_), l(_) {
+                    return ok(Value.l(lists_concat(as_list(a), as_list(b))));
+                }
+            }
+        }
+    }
+}
+
+fn lists_concat(a: list[str], b: list[str]) -> list[str] {
+    let out = slice(a, 0, len(a));
+    for x in b {
+        push(out, x);
+    }
+    return out;
+}
+
+fn check_paths(ps: list[str], pos: syntax.Pos) -> result[void, syntax.Diag] {
+    for p in ps {
+        if not paths.valid(p) {
+            return err(syntax.diag(
+                pos,
+                "path",
+                "bad path: \"" + p + "\" (paths are relative to the project, without ./ or ..)"
+            ));
+        }
+    }
+    return ok();
+}
+
+fn set_field(
+    inst: Inst,
+    it: syntax.Item,
+    v: Value,
+    pools: map[str, int]
+) -> result[void, syntax.Diag] {
+    match it.name {
+        case "in" {
+            set inst.inputs = as_list(v);
+            set inst.in_pos = it.pos;
+            try check_paths(inst.inputs, it.pos);
+        }
+        case "out" {
+            set inst.outputs = as_list(v);
+            set inst.out_pos = it.pos;
+            try check_paths(inst.outputs, it.pos);
+        }
+        case "run" {
+            set inst.run = as_list(v);
+            if len(inst.run) == 0 {
+                return err(syntax.diag(it.pos, "field", "run: the command is empty"));
+            }
+        }
+        case "env" {
+            set inst.env = as_list(v);
+        }
+        case "depfile" {
+            set inst.depfile = as_str(v);
+            try check_paths([inst.depfile], it.pos);
+        }
+        case "pool" {
+            set inst.pool = as_str(v);
+            if not has(pools, inst.pool) {
+                let d = syntax.diag(it.pos, "undefined", "undefined pool: " + inst.pool);
+                return err(syntax.suggest(d, inst.pool, keys(pools)));
+            }
+        }
+        else {
+            set inst.sandbox = v == Value.b(true);
+        }
+    }
+    return ok();
+}
+
+# The instance of a rule for one element of its `for`, before its fields are set.
+fn blank(r: syntax.Rule, elem: str) -> Inst {
+    var name = r.name;
+    if r.loop_var != "" {
+        set name = r.name + ":" + elem;
+    }
+    return new Inst {
+        name: name,
+        rule: r.name,
+        rule_pos: r.pos,
+        inputs: [],
+        in_pos: r.pos,
+        outputs: [],
+        out_pos: r.pos,
+        run: [],
+        env: [],
+        depfile: "",
+        pool: "",
+        sandbox: false
+    };
+}
+
+fn loop_locals(r: syntax.Rule, elem: str) -> map[str, Value] {
+    let locals = new map[str, Value];
+    if r.loop_var != "" {
+        set locals[r.loop_var] = Value.s(elem);
+    }
+    return locals;
+}
+
+fn eval_instance[E: effects](
+    ctx: Ctx[uses E],
+    r: syntax.Rule,
+    elem: str
+) -> result[Inst, syntax.Diag] uses E {
+    let inst = blank(r, elem);
+    let locals = loop_locals(r, elem);
+    var dep_pos = r.pos;
+    for it in r.items {
+        let v = try eval_expr(ctx, locals, it.value);
+        if it.is_let {
+            set locals[it.name] = v;
+        } else {
+            try set_field(inst, it, v, ctx.prog.pools);
+            if it.name == "depfile" {
+                set dep_pos = it.pos;
+            }
+        }
+    }
+    if inst.sandbox and inst.depfile != "" {
+        return err(syntax.diag(dep_pos, "field", "depfile cannot be used with sandbox = true"));
+    }
+    return ok(inst);
+}
+
+# Adds an instance to the program and its outputs to outs, unless its name is taken.
+fn add_instance(
+    prog: Program,
+    inst: Inst,
+    r: syntax.Rule,
+    seen: map[str, bool],
+    outs: list[str],
+    errs: list[syntax.Diag]
+) {
+    if has(seen, inst.name) {
+        push(errs, syntax.diag(r.pos, "duplicate", "already defined: " + inst.name));
+        return;
+    }
+    set seen[inst.name] = true;
+    push(prog.insts, inst);
+    for o in inst.outputs {
+        push(outs, o);
+    }
+}
+
+# Evaluates a rule's instances; one with an error is left out, and the error kept.
+fn eval_rule[E: effects](
+    ctx: Ctx[uses E],
+    r: syntax.Rule,
+    seen: map[str, bool],
+    errs: list[syntax.Diag]
+) uses E {
+    var elems = [""];
+    for e in r.loop_expr {
+        match eval_expr(ctx, new map[str, Value], e) {
+            case ok(v) {
+                set elems = as_list(v);
+            }
+            case err(d) {
+                push(errs, d);
+                set ctx.rule_outs[r.name] = new list[str];
+                return;
+            }
+        }
+    }
+    let outs = new list[str];
+    for elem in elems {
+        match eval_instance(ctx, r, elem) {
+            case ok(inst) {
+                add_instance(ctx.prog, inst, r, seen, outs, errs);
+            }
+            case err(d) {
+                push(errs, d);
+            }
+        }
+    }
+    set ctx.rule_outs[r.name] = outs;
+}
+
+# Evaluates a checked build file into its steps, or gives every error found doing so. glob lists
+# the files matching a pattern; the excluded paths (outputs of rules) are never globbed.
+export fn evaluate[E: effects](
+    stmts: list[syntax.Stmt],
+    overrides: map[str, str],
+    glob: fn(str) -> list[str] uses E,
+    excluded: map[str, bool]
+) -> result[Program, list[syntax.Diag]] uses E {
+    let ctx = new Ctx {
+        globals: new map[str, Value],
+        rule_outs: new map[str, list[str]],
+        glob: glob,
+        excluded: excluded,
+        prog: new Program { insts: [], pools: new map[str, int], globbed: [] }
+    };
+    let seen = new map[str, bool];
+    let errs = new list[syntax.Diag];
+    for s in stmts {
+        match s {
+            case let_s(it) {
+                match eval_expr(ctx, new map[str, Value], it.value) {
+                    case ok(v) {
+                        set ctx.globals[it.name] = v;
+                    }
+                    case err(d) {
+                        push(errs, d);
+                        set ctx.globals[it.name] = Value.l(new list[str]);
+                    }
+                }
+                if has(overrides, it.name) {
+                    set ctx.globals[it.name] = Value.s(overrides[it.name]);
+                }
+            }
+            case pool_s(p) {
+                set ctx.prog.pools[p.name] = p.size;
+            }
+            case rule_s(r) {
+                eval_rule(ctx, r, seen, errs);
+            }
+        }
+    }
+    if len(errs) > 0 {
+        return err(errs);
+    }
+    return ok(ctx.prog);
+}

@@ -1,0 +1,141 @@
+import std.text;
+
+# The last segment of a path.
+#     base("src/net/http.c") is "http.c"
+export fn base(p: str) -> str {
+    let i = text.rfind(p, "/");
+    return slice(p, i + 1, len(p));
+}
+
+# Everything before the last `/`, or `.`.
+#     dir("src/net/http.c") is "src/net"
+#     dir("a.c") is "."
+export fn dir(p: str) -> str {
+    let i = text.rfind(p, "/");
+    if i < 0 {
+        return ".";
+    }
+    return slice(p, 0, i);
+}
+
+# The last segment without its last extension.
+#     stem("src/net/http.c") is "http"
+#     stem("a.tar.gz") is "a.tar"
+#     stem("Makefile") is "Makefile"
+export fn stem(p: str) -> str {
+    let b = base(p);
+    let i = text.rfind(b, ".");
+    if i <= 0 {
+        return b;
+    }
+    return slice(b, 0, i);
+}
+
+# Whether p is a path relative to the project without `./`, `..` or empty segments.
+#     valid("build/a.o") is true
+#     valid("./a") is false
+#     valid("/etc/passwd") is false
+export fn valid(p: str) -> bool {
+    if p == "" or text.starts_with(p, "/") {
+        return false;
+    }
+    for s in split(p, "/") {
+        if s == "" or s == "." or s == ".." {
+            return false;
+        }
+    }
+    return true;
+}
+
+# Whether p is voke's own directory or under it.
+export fn is_state(p: str) -> bool {
+    return p == ".voke" or text.starts_with(p, ".voke/");
+}
+
+fn seg_match(pat: list[str], pi: int, s: list[str], si: int) -> bool {
+    if pi == len(pat) {
+        return si == len(s);
+    }
+    if pat[pi] == "*" {
+        for k in si..len(s) + 1 {
+            if seg_match(pat, pi + 1, s, k) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if si == len(s) {
+        return false;
+    }
+    return (pat[pi] == "?" or pat[pi] == s[si]) and seg_match(pat, pi + 1, s, si + 1);
+}
+
+fn segs_match(pat: list[str], pi: int, s: list[str], si: int) -> bool {
+    if pi == len(pat) {
+        return si == len(s);
+    }
+    if pat[pi] == "**" {
+        for k in si..len(s) + 1 {
+            if segs_match(pat, pi + 1, s, k) {
+                return true;
+            }
+        }
+        return false;
+    }
+    if si == len(s) {
+        return false;
+    }
+    return seg_match(chars(pat[pi]), 0, chars(s[si]), 0) and segs_match(pat, pi + 1, s, si + 1);
+}
+
+# Whether path matches a glob pattern: `*` and `?` within a segment, `**` zero or more segments.
+#     glob_match("src/**/*.c", "src/a.c") is true
+#     glob_match("src/**/*.c", "src/x/y/a.c") is true
+#     glob_match("src/*.c", "src/x/a.c") is false
+#     glob_match("a?.txt", "ab.txt") is true
+export fn glob_match(pattern: str, path: str) -> bool {
+    return segs_match(split(pattern, "/"), 0, split(path, "/"), 0);
+}
+
+# The directory a pattern's matches are under: its segments before the first wildcard.
+#     glob_root("src/**/*.c") is "src"
+#     glob_root("*.c") is ""
+#     glob_root("a/b.c") is "a/b.c"
+export fn glob_root(pattern: str) -> str {
+    let out = new list[str];
+    for s in split(pattern, "/") {
+        if text.contains(s, "*") or text.contains(s, "?") {
+            break;
+        }
+        push(out, s);
+    }
+    return join(out, "/");
+}
+
+# A depfile path as a project path: `.` and `..` resolved, an absolute path under root made
+# relative; "" for a path outside the project.
+#     project_path("/p/src/a.h", "/p") is "src/a.h"
+#     project_path("/usr/include/stdio.h", "/p") is ""
+#     project_path("src/../inc/./a.h", "/p") is "inc/a.h"
+#     project_path("../x.h", "/p") is ""
+export fn project_path(p: str, root: str) -> str {
+    var rel = p;
+    if text.starts_with(p, "/") {
+        if not text.starts_with(p, root + "/") {
+            return "";
+        }
+        set rel = slice(p, len(root) + 1, len(p));
+    }
+    let out = new list[str];
+    for s in split(rel, "/") {
+        if s == ".." {
+            if len(out) == 0 {
+                return "";
+            }
+            let _ = value_or(pop(out), "");
+        } else if s != "." and s != "" {
+            push(out, s);
+        }
+    }
+    return join(out, "/");
+}

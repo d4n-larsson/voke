@@ -1,0 +1,166 @@
+import std.text;
+
+export const usage = "usage: voke build|check|graph|last|help [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]";
+
+export record Opts {
+    command: str;
+    file: str;
+    jobs: int;
+    keep_going: bool;
+    dry: bool;
+    explain: bool;
+    json: bool;
+    profile: str;
+    max_output: int;
+    targets: list[str];
+    overrides: map[str, str];
+}
+
+fn value_after(argv: list[str], i: int, flag: str) -> result[str] {
+    if i + 1 >= len(argv) {
+        return err(flag + " needs a value");
+    }
+    return ok(argv[i + 1]);
+}
+
+fn set_jobs(o: Opts, v: str) -> result[void] {
+    let n = value_or(parse_int(v), 0);
+    if n < 1 or n > 64 {
+        return err("-j takes a number from 1 to 64, not " + v);
+    }
+    set o.jobs = n;
+    return ok();
+}
+
+fn word(o: Opts, a: str) -> result[void] {
+    if text.starts_with(a, "-") {
+        return err("unknown option " + a);
+    }
+    let eq = find(a, "=");
+    if eq > 0 {
+        set o.overrides[slice(a, 0, eq)] = slice(a, eq + 1, len(a));
+    } else {
+        push(o.targets, a);
+    }
+    return ok();
+}
+
+# The options of a command line; err says what is wrong with it (shown after the usage text).
+export fn parse(argv: list[str]) -> result[Opts] {
+    let o = new Opts {
+        command: "",
+        file: "Vokefile",
+        jobs: 8,
+        keep_going: false,
+        dry: false,
+        explain: false,
+        json: false,
+        profile: "",
+        max_output: 0,
+        targets: [],
+        overrides: new map[str, str]
+    };
+    if len(argv) > 0 and (argv[0] == "-h" or argv[0] == "--help") {
+        set o.command = "help";
+        return ok(o);
+    }
+    if len(argv) == 0 or text.starts_with(argv[0], "-") {
+        return err("expected a command: build, check, graph, last or help");
+    }
+    let known = ["build", "check", "graph", "last", "help"];
+    if not any(known, fn(c) => c == argv[0]) {
+        return err("unknown command " + argv[0] + " (expected build, check, graph, last or help)");
+    }
+    set o.command = argv[0];
+    var i = 1;
+    while i < len(argv) {
+        let a = argv[i];
+        match a {
+            case "-f" {
+                set o.file = try value_after(argv, i, a);
+                set i = i + 1;
+            }
+            case "-j" {
+                try set_jobs(o, try value_after(argv, i, a));
+                set i = i + 1;
+            }
+            case "--max-output" {
+                let v = try value_after(argv, i, a);
+                set o.max_output = value_or(parse_int(v), 0);
+                if o.max_output < 1 {
+                    return err("--max-output takes a number of bytes from 1, not " + v);
+                }
+                set i = i + 1;
+            }
+            case "--profile" {
+                set o.profile = try value_after(argv, i, a);
+                set i = i + 1;
+            }
+            case "-k" {
+                set o.keep_going = true;
+            }
+            case "-n" {
+                set o.dry = true;
+            }
+            case "--explain" {
+                set o.explain = true;
+            }
+            case "--json" {
+                set o.json = true;
+            }
+            else {
+                try word(o, a);
+            }
+        }
+        set i = i + 1;
+    }
+    if len(o.targets) == 0 and o.command == "build" {
+        push(o.targets, "all");
+    }
+    return ok(o);
+}
+
+fn usage_of(argv: list[str]) -> bool {
+    match parse(argv) {
+        case ok(_) {
+            return false;
+        }
+        case err(e) {
+            return e != "";
+        }
+    }
+}
+
+test "options, targets and overrides" {
+    match parse([
+        "build",
+        "-k",
+        "--json",
+        "-f",
+        "x/Vokefile",
+        "t1",
+        "cc=gcc",
+        "compile:a.c",
+        "--max-output",
+        "100"
+    ]) {
+        case ok(o) {
+            expect_eq(o.targets, ["t1", "compile:a.c"]);
+            expect_eq(o.overrides["cc"], "gcc");
+            expect(o.keep_going and o.json and o.file == "x/Vokefile" and o.jobs == 8);
+            expect_eq(o.max_output, 100);
+        }
+        case err(e) {
+            expect_eq(e, "");
+        }
+    }
+    for bad in [
+        ["build", "-j", "65"],
+        ["build", "-x"],
+        ["make"],
+        ["build", "-f"],
+        ["build", "--max-output", "0"]
+    ] {
+        expect(usage_of(bad));
+    }
+}

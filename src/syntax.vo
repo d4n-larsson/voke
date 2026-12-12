@@ -1,0 +1,345 @@
+import std.text;
+
+# A place in the build file, 1-based; columns count characters.
+export record Pos {
+    line: int;
+    col: int;
+}
+
+# An error in the build file, reported as FILE:LINE:COL: error: TEXT; line 0 when it has no place.
+# kind is one of a fixed list (syntax, undefined, duplicate, type, field, path, duplicate-output,
+# missing-input, cycle, override, no-build-file, unknown-target, usage, io).
+export record Diag {
+    pos: Pos;
+    kind: str;
+    text: str;
+    # The name or path most likely meant, or "".
+    suggestion: str;
+}
+
+export record Tok {
+    kind: str;
+    text: str;
+    pos: Pos;
+}
+
+export variant Expr {
+    lit_str {
+        value: str;
+        pos: Pos;
+    }
+    lit_bool {
+        value: bool;
+        pos: Pos;
+    }
+    list_lit {
+        items: list[Expr];
+        pos: Pos;
+    }
+    name_ref {
+        name: str;
+        pos: Pos;
+    }
+    call {
+        name: str;
+        args: list[Expr];
+        pos: Pos;
+    }
+    plus {
+        left: Expr;
+        right: Expr;
+        pos: Pos;
+    }
+}
+
+# `let NAME = expr` inside a rule, or `FIELD = expr`.
+export record Item {
+    is_let: bool;
+    name: str;
+    pos: Pos;
+    value: Expr;
+}
+
+export variant Stmt {
+    let_s(Item);
+    pool_s {
+        name: str;
+        pos: Pos;
+        size: int;
+    }
+    rule_s(Rule);
+}
+
+export record Rule {
+    name: str;
+    pos: Pos;
+    loop_var: str;
+    loop_pos: Pos;
+    loop_expr: list[Expr];
+    items: list[Item];
+}
+
+export fn diag(pos: Pos, kind: str, message: str) -> Diag {
+    return new Diag { pos: pos, kind: kind, text: message, suggestion: "" };
+}
+
+# The error with the candidate closest to `name` as its suggestion, when one is close enough.
+export fn suggest(d: Diag, name: str, candidates: list[str]) -> Diag {
+    set d.suggestion = nearest(name, candidates);
+    return d;
+}
+
+# The candidate fewest edits (a character added, removed, changed, or two swapped) from `name`,
+# the first in byte order on a tie; "" when none is within a third of the name's length (at least 1).
+#     nearest("srcs", ["cflags", "src", "srv"]) is "src"
+#     nearest("src/mian.c", ["src/main.c", "src/mian.h"]) is "src/main.c"
+#     nearest("xyz", ["all", "link"]) is ""
+#     nearest("a", ["a"]) is ""
+export fn nearest(name: str, candidates: list[str]) -> str {
+    let limit = max(1, len(chars(name)) / 3);
+    let sorted = slice(candidates, 0, len(candidates));
+    sort(sorted);
+    var best = "";
+    var best_d = limit + 1;
+    for c in sorted {
+        let gap = len(chars(c)) - len(chars(name));
+        if c == name or gap >= best_d or 0 - gap >= best_d {
+            continue;
+        }
+        let d = distance(name, c);
+        if d < best_d {
+            set best = c;
+            set best_d = d;
+        }
+    }
+    return best;
+}
+
+# The optimal string alignment distance between a and b, in characters.
+#     distance("form", "from") is 1
+#     distance("", "abc") is 3
+fn distance(a: str, b: str) -> int {
+    let x = chars(a);
+    let y = chars(b);
+    let w = len(y) + 1;
+    let d = new list[int];
+    for i in 0..len(x) + 1 {
+        for j in 0..w {
+            push(d, i + j);
+        }
+    }
+    for i in 1..len(x) + 1 {
+        for j in 1..w {
+            var cost = 1;
+            if x[i - 1] == y[j - 1] {
+                set cost = 0;
+            }
+            var best = min(d[(i - 1) * w + j] + 1, d[i * w + j - 1] + 1);
+            set best = min(best, d[(i - 1) * w + j - 1] + cost);
+            if i > 1 and j > 1 and x[i - 1] == y[j - 2] and x[i - 2] == y[j - 1] {
+                set best = min(best, d[(i - 2) * w + j - 2] + 1);
+            }
+            set d[i * w + j] = best;
+        }
+    }
+    return d[len(x) * w + len(y)];
+}
+
+# An error with no place in the build file.
+export fn nowhere(kind: str, message: str) -> Diag {
+    return diag(new Pos { line: 0, col: 0 }, kind, message);
+}
+
+fn same_place(a: Pos, b: Pos) -> bool {
+    return a.line == b.line and a.col == b.col;
+}
+
+# The errors sorted by place, those without one first, keeping the first error at each place.
+#     len(tidy([nowhere("io", "a"), nowhere("io", "b")])) is 1
+export fn tidy(ds: list[Diag]) -> list[Diag] {
+    let sorted = slice(ds, 0, len(ds));
+    sort_by(sorted, fn(d) => d.pos.line * 1000000 + d.pos.col);
+    let out = new list[Diag];
+    for d in sorted {
+        if len(out) == 0 or not same_place(out[len(out) - 1].pos, d.pos) {
+            push(out, d);
+        }
+    }
+    return out;
+}
+
+export fn expr_pos(e: Expr) -> Pos {
+    match e {
+        case lit_str(x) {
+            return x.pos;
+        }
+        case lit_bool(x) {
+            return x.pos;
+        }
+        case list_lit(x) {
+            return x.pos;
+        }
+        case name_ref(x) {
+            return x.pos;
+        }
+        case call(x) {
+            return x.pos;
+        }
+        case plus(x) {
+            return x.pos;
+        }
+    }
+}
+
+fn is_letter(c: str) -> bool {
+    return c == "_" or ("a" <= c and c <= "z") or ("A" <= c and c <= "Z");
+}
+
+fn is_digit(c: str) -> bool {
+    return "0" <= c and c <= "9" and len(c) == 1;
+}
+
+fn is_space(c: str) -> bool {
+    return c == " " or c == "\t" or c == "\n" or c == "\r";
+}
+
+record Lexer {
+    cs: list[str];
+    i: int;
+    line: int;
+    col: int;
+}
+
+fn advance(lx: Lexer) {
+    if lx.cs[lx.i] == "\n" {
+        set lx.line = lx.line + 1;
+        set lx.col = 1;
+    } else {
+        set lx.col = lx.col + 1;
+    }
+    set lx.i = lx.i + 1;
+}
+
+fn peek_char(lx: Lexer) -> str {
+    if lx.i < len(lx.cs) {
+        return lx.cs[lx.i];
+    }
+    return "";
+}
+
+fn skip_blank(lx: Lexer) {
+    while lx.i < len(lx.cs) {
+        let c = lx.cs[lx.i];
+        if c == "#" {
+            while lx.i < len(lx.cs) and lx.cs[lx.i] != "\n" {
+                advance(lx);
+            }
+        } else if is_space(c) {
+            advance(lx);
+        } else {
+            return;
+        }
+    }
+}
+
+# A string token, or a `bad` token (its text the error) at the string's first problem. An
+# unterminated string ends at the end of its line.
+fn lex_string(lx: Lexer, pos: Pos) -> Tok {
+    advance(lx);
+    var out = "";
+    var bad = "";
+    var bad_pos = pos;
+    while true {
+        let c = peek_char(lx);
+        if c == "" or c == "\n" {
+            if bad == "" {
+                return new Tok { kind: "bad", text: "expected `\"` to end the string", pos: pos };
+            }
+            return new Tok { kind: "bad", text: bad, pos: bad_pos };
+        }
+        if c == "\"" {
+            advance(lx);
+            if bad != "" {
+                return new Tok { kind: "bad", text: bad, pos: bad_pos };
+            }
+            return new Tok { kind: "str", text: out, pos: pos };
+        }
+        if c == "\\" {
+            let at = new Pos { line: lx.line, col: lx.col };
+            advance(lx);
+            let e = peek_char(lx);
+            match e {
+                case "\"", "\\" {
+                    set out = out + e;
+                }
+                case "n" {
+                    set out = out + "\n";
+                }
+                case "t" {
+                    set out = out + "\t";
+                }
+                else {
+                    if bad == "" {
+                        set bad = "expected one of the escapes \\\" \\\\ \\n \\t";
+                        set bad_pos = at;
+                    }
+                    if e == "" or e == "\n" {
+                        continue;
+                    }
+                }
+            }
+        } else {
+            set out = out + c;
+        }
+        advance(lx);
+    }
+}
+
+fn lex_word(lx: Lexer, pos: Pos, digits: bool) -> Tok {
+    var out = "";
+    while lx.i < len(lx.cs) {
+        let c = lx.cs[lx.i];
+        if digits and not is_digit(c) {
+            break;
+        }
+        if not digits and not (is_letter(c) or is_digit(c)) {
+            break;
+        }
+        set out = out + c;
+        advance(lx);
+    }
+    if digits {
+        return new Tok { kind: "int", text: out, pos: pos };
+    }
+    return new Tok { kind: "name", text: out, pos: pos };
+}
+
+# The tokens of a build file, ending with an `eof` token. A lexical error is a `bad` token whose
+# text is the error, so that the parser reports it in place of its own.
+export fn lex(src: str) -> list[Tok] {
+    let lx = new Lexer { cs: chars(src), i: 0, line: 1, col: 1 };
+    let toks = new list[Tok];
+    while true {
+        skip_blank(lx);
+        let pos = new Pos { line: lx.line, col: lx.col };
+        let c = peek_char(lx);
+        if c == "" {
+            push(toks, new Tok { kind: "eof", text: "end of file", pos: pos });
+            return toks;
+        }
+        if c == "\"" {
+            push(toks, lex_string(lx, pos));
+        } else if is_letter(c) {
+            push(toks, lex_word(lx, pos, false));
+        } else if is_digit(c) {
+            push(toks, lex_word(lx, pos, true));
+        } else if text.contains("={}[](),+", c) {
+            push(toks, new Tok { kind: c, text: c, pos: pos });
+            advance(lx);
+        } else {
+            let found = "expected a name, a string or punctuation, found `" + c + "`";
+            push(toks, new Tok { kind: "bad", text: found, pos: pos });
+            advance(lx);
+        }
+    }
+}

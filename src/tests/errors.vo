@@ -1,0 +1,274 @@
+import help;
+import std.json;
+import std.text;
+import tests.harness;
+
+# Checks that `voke check` refuses a build file with exit 3 and FILE:LINE:COL: error: TEXT.
+fn expect_error(name: str, src: str, place: str, wants: list[str])
+    uses file.read, file.write, process("sh") {
+    harness.fresh(name, [["Vokefile", src], ["a.txt", "a\n"]]);
+    let out = harness.voke(name, "check");
+    expect_eq(out.code, 3);
+    expect_eq(
+        slice(out.stderr, 0, min(len(out.stderr), len("Vokefile:" + place + ": error: "))),
+        "Vokefile:" + place + ": error: "
+    );
+    for w in wants {
+        expect(text.contains(out.stderr, w));
+    }
+}
+
+test "error: a syntax error is reported at the offending token"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error("err_syntax", "rule a {\n    in = [\"a.txt\"\n}\n", "3:1", ["expected"]);
+    expect_error("err_syntax2", "let x = \"a\\q\"\n", "1:11", ["expected"]);
+}
+
+test "error: a name used before it is defined is reported at the name"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error(
+        "err_undef",
+        "let a = [\"x\"]\nrule r {\n    in = [b]\n}\nlet b = \"a.txt\"\n",
+        "3:11",
+        ["undefined: b"]
+    );
+    expect_error(
+        "err_undef_rule",
+        "rule r {\n    in = outputs(\"later\")\n}\nrule later {\n    run = [\"true\"]\n}\n",
+        "2:10",
+        ["undefined: later"]
+    );
+}
+
+test "error: a name defined twice is reported at the second definition"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error("err_twice", "let a = \"x\"\nlet a = \"y\"\n", "2:5", ["already defined: a"]);
+    expect_error("err_twice_rule", "rule r for x in [\"a\"] {\n    let x = \"b\"\n}\n", "2:9", [
+        "already defined: x"
+    ]);
+}
+
+test "error: a value of the wrong type is reported at the expression"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error("err_type_plus", "let a = \"x\" + [\"y\"]\n", "1:9", ["type"]);
+    expect_error(
+        "err_type_depfile",
+        "rule r {\n    run = [\"true\"]\n    depfile = [\"d\"]\n}\n",
+        "3:15",
+        ["type"]
+    );
+}
+
+test "error: an unknown field, a field given twice and out without run are reported at the field"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error("err_field", "rule r {\n    run = [\"true\"]\n    colour = \"red\"\n}\n", "3:5", [
+        "colour"
+    ]);
+    expect_error(
+        "err_field_twice",
+        "rule r {\n    run = [\"true\"]\n    run = [\"false\"]\n}\n",
+        "3:5",
+        ["run"]
+    );
+    expect_error("err_out_no_run", "rule r {\n    out = [\"o\"]\n}\n", "2:5", ["out"]);
+}
+
+test "error: sandbox together with depfile is reported at the depfile field"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule r {\n    run = [\"true\"]\n    out = [\"o\"]\n    sandbox = true\n    depfile = \"o.d\"\n}\n";
+    expect_error("err_sandbox_depfile", src, "5:5", ["depfile"]);
+}
+
+test "error: an undeclared pool is reported at the pool field"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error(
+        "err_pool",
+        "pool link = 1\nrule r {\n    run = [\"true\"]\n    pool = \"links\"\n}\n",
+        "4:5",
+        ["undefined pool"]
+    );
+}
+
+test "error: a bad path in in, out or depfile is reported at the field"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error("err_path_in", "rule r {\n    in = [\"../a.txt\"]\n}\n", "2:5", ["../a.txt"]);
+    expect_error(
+        "err_path_out",
+        "rule r {\n    run = [\"true\"]\n    out = [\"./o\"]\n}\n",
+        "3:5",
+        ["./o"]
+    );
+    expect_error(
+        "err_path_dep",
+        "rule r {\n    run = [\"true\"]\n    depfile = \"/tmp/d\"\n}\n",
+        "3:5",
+        ["/tmp/d"]
+    );
+}
+
+test "error: two instances with the same output are reported at the second one's out"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule c for f in [\"a\", \"b\"] {\n    out = [\"same\"]\n    run = [\"true\"]\n}\n";
+    expect_error("err_dup_out", src, "2:5", ["same", "c:a", "c:b"]);
+}
+
+test "error: an input that no rule makes and is not on disk is reported at the in field"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error("err_missing", "rule r {\n    in = [\"a.txt\", \"missing.txt\"]\n}\n", "2:5", [
+        "no rule makes missing.txt"
+    ]);
+}
+
+test "error: a cycle is reported at the rule of a step in it"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule a {\n    in = [\"b.out\"]\n    out = [\"a.out\"]\n    run = [\"true\"]\n}\nrule b {\n    in = [\"a.out\"]\n    out = [\"b.out\"]\n    run = [\"true\"]\n}\n";
+    expect_error("err_cycle", src, "1:6", ["cycle: a -> b -> a"]);
+}
+
+test "error: an unknown target and a usage error exit 2"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("err_target", [
+        ["Vokefile", "rule all {\n    in = [\"a.txt\"]\n}\n"],
+        ["a.txt", "a"]
+    ]);
+    let out = harness.voke("err_target", "build nope");
+    expect_eq(out.code, 2);
+    expect(text.contains(out.stderr, "error: unknown target: nope"));
+    let usage = harness.voke("err_target", "build -j 0");
+    expect_eq(usage.code, 2);
+    expect(text.contains(usage.stderr, "usage:"));
+    let fine = harness.voke("err_target", "check");
+    expect_eq(fine.code, 0);
+    expect_eq(fine.stdout + fine.stderr, "");
+}
+
+test "error: every error in the file is reported, sorted by place, one line each"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule a {\n    in = [x]\n    colour = \"red\"\n}\nlet y = \"s\" + [\"t\"]\nrule a {\n    run = [\"true\"]\n}\n";
+    harness.fresh("err_many", [["Vokefile", src]]);
+    let out = harness.voke("err_many", "check");
+    expect_eq(out.code, 3);
+    expect_eq(out.stdout, "");
+    expect_eq(text.lines(out.stderr), [
+        "Vokefile:2:11: error: undefined: x",
+        "Vokefile:3:5: error: unknown field `colour`",
+        "Vokefile:5:9: error: type error: `+` joins two strings or two lists, not a str and a list",
+        "Vokefile:6:6: error: already defined: a"
+    ]);
+}
+
+fn error_events(out: str) -> list[str] {
+    return map(
+        harness.events(out),
+        fn(e) => format(
+            "{} {}:{}:{} {}",
+            value_or(json.text_field(e, "kind"), "?"),
+            value_or(json.text_field(e, "file"), "-"),
+            value_or(json.int_field(e, "line"), 0),
+            value_or(json.int_field(e, "col"), 0),
+            value_or(json.text_field(e, "message"), "?")
+        )
+    );
+}
+
+test "error: with --json every error is a JSON line on stdout, with a kind and a place or null"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("err_json", [
+        [
+            "Vokefile",
+            "rule all {\n    in = [\"a.txt\", \"b.txt\"]\n}\nrule r {\n    pool = \"p\"\n}\n"
+        ],
+        ["a.txt", "a"]
+    ]);
+    let bad = harness.voke("err_json", "check --json");
+    expect_eq(bad.code, 3);
+    expect_eq(bad.stderr, "");
+    expect_eq(error_events(bad.stdout), ["undefined Vokefile:5:5 undefined pool: p"]);
+    let first = harness.events(bad.stdout)[0];
+    expect_eq(value_or(json.text_field(first, "event"), ""), "error");
+    harness.put("err_json", "Vokefile", "rule all {\n    in = [\"a.txt\", \"b.txt\"]\n}\n");
+    expect_eq(error_events(harness.voke("err_json", "build --json").stdout), [
+        "missing-input Vokefile:2:5 no rule makes b.txt and it is not a file"
+    ]);
+    harness.put("err_json", "Vokefile", "rule all {\n    in = [\"a.txt\"]\n}\n");
+    let cases = [
+        ["build nope --json", "unknown-target -:0:0 unknown target: nope"],
+        ["build -j 0 --json", "usage -:0:0 -j takes a number from 1 to 64, not 0"],
+        ["--json", "usage -:0:0 expected a command: build, check, graph, last or help"],
+        [
+            "check -f none --json",
+            "no-build-file -:0:0 no build file none here (-f FILE names another)"
+        ],
+        ["check x=1 --json", "override -:0:0 cannot override x"]
+    ];
+    for c in cases {
+        let out = harness.voke("err_json", c[0]);
+        expect_eq(out.code, 2);
+        expect_eq(out.stderr, "");
+        expect_eq(error_events(out.stdout), [c[1]]);
+        expect_eq(
+            value_or(json.member(harness.events(out.stdout)[0], "line"), json.Json.integer(1)),
+            json.Json.null
+        );
+    }
+}
+
+test "error: a likely meant name is suggested, in the text and as the JSON suggestion"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "let cflags = \"-O2\"\nrule all {\n    run = [\"true\", cflag]\n}\n";
+    harness.fresh("err_suggest", [["Vokefile", src]]);
+    let out = harness.voke("err_suggest", "check");
+    expect_eq(out.stderr, "Vokefile:3:20: error: undefined: cflag (did you mean `cflags`?)\n");
+    let j = harness.events(harness.voke("err_suggest", "check --json").stdout)[0];
+    expect_eq(value_or(json.text_field(j, "suggestion"), ""), "cflags");
+    expect_eq(value_or(json.text_field(j, "message"), ""), "undefined: cflag");
+    harness.put(
+        "err_suggest",
+        "Vokefile",
+        "let cflags = \"-O2\"\nrule all {\n    run = [\"true\", cflags]\n}\n"
+    );
+    expect(text.contains(
+        harness.voke("err_suggest", "build al").stderr,
+        "error: unknown target: al (did you mean `all`?)"
+    ));
+    let over = harness.events(harness.voke("err_suggest", "build --json cflag=x").stdout)[0];
+    expect_eq(value_or(json.text_field(over, "suggestion"), ""), "cflags");
+    let far = harness.events(harness.voke("err_suggest", "build --json zzz").stdout)[0];
+    expect_eq(value_or(json.member(far, "suggestion"), json.Json.text("?")), json.Json.null);
+}
+
+test "error: 2,000 instances missing an input at one place are checked in under 5 s"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule c for f in glob(\"src/*.c\") {\n    in = [f, f + \".h\"]\n    out = [\"build/\" + stem(f) + \".o\"]\n    run = [\"true\"]\n}\n";
+    harness.fresh("err_many_missing", [["Vokefile", src]]);
+    let _ = harness.sh_in(
+        "err_many_missing",
+        [],
+        "mkdir -p src && i=0; while [ $i -lt 2000 ]; do : > src/f$i.c; i=$((i+1)); done"
+    );
+    let out = harness.voke_timed("err_many_missing", "check");
+    expect_eq(out.code, 3);
+    expect_eq(len(text.lines(out.stderr)), 1);
+    expect(harness.number("err_many_missing", "elapsed.ms") < 5000);
+}
+
+test "error: an old build file named .voke is refused with exit 4 and told to be renamed"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("err_old_name", [[".voke", "rule all {\n    run = [\"true\"]\n}\n"]]);
+    let out = harness.voke("err_old_name", "build");
+    expect_eq(out.code, 4);
+    expect(text.contains(out.stderr, "rename it to Vokefile"));
+    expect(not harness.exists("err_old_name", ".voke/log"));
+}
+
+test "help: voke help, --help and -h print the agents page, which src/help.vo holds unchanged"
+    uses file.read, file.write("tmp/"), process("sh") {
+    let page = value_or(read_file("site/docs/agents.md"), "<missing>");
+    expect_eq(help.page(), page);
+    harness.fresh("help", []);
+    for cmd in ["help", "--help", "-h"] {
+        let out = harness.voke("help", cmd);
+        expect_eq(out.code, 0);
+        expect_eq(out.stdout, page);
+    }
+}

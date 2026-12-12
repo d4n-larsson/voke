@@ -1,0 +1,368 @@
+import std.collections;
+
+# Step states.
+const waiting = 0;
+const ready = 1;
+const queued = 2;
+const running = 3;
+const succeeded = 4;
+const failed = 5;
+const skipped = 6;
+
+# Which needed step may start: one is ready when its dependencies have succeeded; the driver
+# decides it (up to date, restored) or queues it for a command, which starts when a slot and
+# a slot of its pool are free.
+export record Sched {
+    state: list[int];
+    deps_left: list[int];
+    dependents: list[list[int]];
+    pool_of: list[int];
+    pool_cap: list[int];
+    pool_used: list[int];
+    slots: int;
+    busy: int;
+    ready_q: deque[int];
+    queues: list[deque[int]];
+    queued_at: list[int];
+    seq: int;
+    stopped: bool;
+}
+
+# A scheduler for the steps marked needed; deps[i] are i's dependencies, pool_of[i] its pool
+# (an index into pool_cap) or -1.
+export fn new_sched(
+    deps: list[list[int]],
+    needed: list[bool],
+    pool_of: list[int],
+    pool_cap: list[int],
+    slots: int
+) -> Sched {
+    let n = len(deps);
+    let s = new Sched {
+        state: [],
+        deps_left: [],
+        dependents: [],
+        pool_of: pool_of,
+        pool_cap: pool_cap,
+        pool_used: map(pool_cap, fn(c) => 0 * c),
+        slots: slots,
+        busy: 0,
+        ready_q: new deque[int],
+        queues: [new deque[int]],
+        queued_at: [],
+        seq: 0,
+        stopped: false
+    };
+    for _ in pool_cap {
+        push(s.queues, new deque[int]);
+    }
+    for i in 0..n {
+        push(s.state, waiting);
+        push(s.deps_left, len(deps[i]));
+        push(s.dependents, new list[int]);
+        push(s.queued_at, 0);
+    }
+    for i in 0..n {
+        if needed[i] {
+            for d in deps[i] {
+                push(s.dependents[d], i);
+            }
+        }
+    }
+    for i in 0..n {
+        if needed[i] and len(deps[i]) == 0 {
+            set s.state[i] = ready;
+            push(s.ready_q, i);
+        }
+    }
+    return s;
+}
+
+# The next ready step to decide, if any.
+export fn take_ready(s: Sched) -> result[int] {
+    if s.stopped {
+        return err("stopped");
+    }
+    return collections.pop_front(s.ready_q);
+}
+
+# Queues a ready step for a command.
+export fn enqueue(s: Sched, i: int) {
+    set s.state[i] = queued;
+    set s.queued_at[i] = s.seq;
+    set s.seq = s.seq + 1;
+    push(s.queues[s.pool_of[i] + 1], i);
+}
+
+fn has_room(s: Sched, q: int) -> bool {
+    return q == 0 or s.pool_used[q - 1] < s.pool_cap[q - 1];
+}
+
+# The queued step to start now (the longest waiting one that a free slot and pool allow).
+export fn start_next(s: Sched) -> result[int] {
+    if s.stopped or s.busy >= s.slots {
+        return err("no slot");
+    }
+    var best = -1;
+    for q, dq in s.queues {
+        let front = collections.front(dq);
+        match front {
+            case some(i) {
+                if has_room(s, q) and (best < 0 or s.queued_at[i] < s.queued_at[best]) {
+                    set best = i;
+                }
+            }
+            case none {
+            }
+        }
+    }
+    if best < 0 {
+        return err("nothing startable");
+    }
+    let _ = value_or(collections.pop_front(s.queues[s.pool_of[best] + 1]), 0);
+    set s.state[best] = running;
+    set s.busy = s.busy + 1;
+    if s.pool_of[best] >= 0 {
+        set s.pool_used[s.pool_of[best]] = s.pool_used[s.pool_of[best]] + 1;
+    }
+    return ok(best);
+}
+
+fn skip_dependents(s: Sched, i: int) {
+    for d in s.dependents[i] {
+        if s.state[d] == waiting {
+            set s.state[d] = skipped;
+            skip_dependents(s, d);
+        }
+    }
+}
+
+# Records the end of step i (ran, restored or up to date).
+export fn finish(s: Sched, i: int, success: bool) {
+    if s.state[i] == running {
+        set s.busy = s.busy - 1;
+        if s.pool_of[i] >= 0 {
+            set s.pool_used[s.pool_of[i]] = s.pool_used[s.pool_of[i]] - 1;
+        }
+    }
+    if not success {
+        set s.state[i] = failed;
+        skip_dependents(s, i);
+        return;
+    }
+    set s.state[i] = succeeded;
+    for d in s.dependents[i] {
+        set s.deps_left[d] = s.deps_left[d] - 1;
+        if s.deps_left[d] == 0 and s.state[d] == waiting {
+            set s.state[d] = ready;
+            push(s.ready_q, d);
+        }
+    }
+}
+
+# Starts nothing new from now on.
+export fn stop(s: Sched) {
+    set s.stopped = true;
+}
+
+# Whether nothing runs and nothing more can start.
+export fn idle(s: Sched) -> bool {
+    if s.busy > 0 {
+        return false;
+    }
+    return s.stopped or (len(s.ready_q) == 0 and all(s.queues, fn(q) => len(q) == 0));
+}
+
+# Whether step i ended failed or skipped, or never got to run.
+export fn outcome(s: Sched, i: int) -> str {
+    match s.state[i] {
+        case succeeded {
+            return "ok";
+        }
+        case failed {
+            return "failed";
+        }
+        else {
+            return "skipped";
+        }
+    }
+}
+
+# Whether a queued step could start now but does not (a slot left idle).
+export fn slot_idle_while_ready(s: Sched) -> bool {
+    if s.busy >= s.slots {
+        return false;
+    }
+    for q, dq in s.queues {
+        if len(dq) > 0 and has_room(s, q) {
+            return true;
+        }
+    }
+    return false;
+}
+
+record Sim {
+    deps: list[list[int]];
+    pool_of: list[int];
+    caps: list[int];
+    slots: int;
+    durs: list[int];
+}
+
+fn count_in_pool(sim: Sim, run: list[int], pool: int) -> int {
+    return len(filter(run, fn(i) => sim.pool_of[i] == pool));
+}
+
+fn check_limits(sim: Sim, s: Sched, run: list[int], problems: list[str]) {
+    if len(run) > sim.slots {
+        push(problems, "more than -j running");
+    }
+    for p, cap in sim.caps {
+        if count_in_pool(sim, run, p) > cap {
+            push(problems, "pool over its size");
+        }
+    }
+    if slot_idle_while_ready(s) {
+        push(problems, "a slot idle while a step is ready");
+    }
+}
+
+fn check_order(sim: Sim, start: list[int], end: list[int], problems: list[str]) {
+    for i, ds in sim.deps {
+        if end[i] < 0 {
+            push(problems, "step " + str(i) + " never ran");
+        }
+        for d in ds {
+            if start[i] < end[d] {
+                push(
+                    problems,
+                    "step " + str(i) + " started before its dependency " + str(d) + " ended"
+                );
+            }
+        }
+    }
+}
+
+# Runs every step through the scheduler on a simulated clock, each taking durs[i]; the
+# broken rules, if any.
+fn simulate(sim: Sim) -> list[str] {
+    let s = new_sched(sim.deps, map(sim.deps, fn(d) => true), sim.pool_of, sim.caps, sim.slots);
+    let start = map(sim.deps, fn(d) => -1);
+    let end = map(sim.deps, fn(d) => -1);
+    let problems = new list[str];
+    var run = new list[int];
+    var time = 0;
+    while true {
+        while true {
+            match take_ready(s) {
+                case ok(i) {
+                    enqueue(s, i);
+                }
+                case err(_) {
+                    break;
+                }
+            }
+        }
+        while true {
+            match start_next(s) {
+                case ok(i) {
+                    set start[i] = time;
+                    push(run, i);
+                }
+                case err(_) {
+                    break;
+                }
+            }
+        }
+        check_limits(sim, s, run, problems);
+        if len(run) == 0 {
+            break;
+        }
+        set time = fold(
+            run,
+            start[run[0]] + sim.durs[run[0]],
+            fn(acc, i) => min(acc, start[i] + sim.durs[i])
+        );
+        let now = time;
+        for i in run {
+            if start[i] + sim.durs[i] == now {
+                set end[i] = now;
+                finish(s, i, true);
+            }
+        }
+        set run = filter(run, fn(i) => start[i] + sim.durs[i] != now);
+    }
+    check_order(sim, start, end, problems);
+    return problems;
+}
+
+fn md(x: int, m: int) -> int {
+    return (x % m + m) % m;
+}
+
+fn random_sim(shape: list[int], durs: list[int], j: int, caps: list[int]) -> Sim {
+    let n = min(len(durs), 14);
+    let sim = new Sim {
+        deps: [],
+        pool_of: [],
+        caps: map(caps, fn(c) => 1 + md(c, 3)),
+        slots: 1 + md(j, 6),
+        durs: []
+    };
+    for i in 0..n {
+        let ds = new list[int];
+        for k in 0..i {
+            if len(shape) > 0 and md(shape[(i * 7 + k) % len(shape)], 3) == 0 {
+                push(ds, k);
+            }
+        }
+        push(sim.deps, ds);
+        push(sim.durs, 1 + md(durs[i], 10));
+        push(sim.pool_of, md(durs[i] / 10, len(caps) + 1) - 1);
+    }
+    return sim;
+}
+
+prop "the scheduler keeps order, -j and pools, and leaves no slot idle" (
+    shape: list[int],
+    durs: list[int],
+    j: int,
+    caps: list[int]
+) {
+    assume(len(durs) > 0);
+    expect_eq(simulate(random_sim(shape, durs, j, caps)), new list[str]);
+}
+
+test "a pool of one runs its steps one at a time beside others" {
+    let sim = new Sim {
+        deps: [[], [], [], []],
+        pool_of: [0, 0, -1, -1],
+        caps: [1],
+        slots: 3,
+        durs: [5, 5, 1, 1]
+    };
+    expect_eq(simulate(sim), new list[str]);
+}
+
+test "a step that is not needed never becomes ready" {
+    let s = new_sched([[], [0]], [true, false], [-1, -1], new list[int], 1);
+    expect_eq(take_ready(s), ok(0));
+    finish(s, 0, true);
+    expect(idle(s));
+}
+
+test "a failed step skips what depends on it, not the rest" {
+    let s = new_sched(
+        [[], [0], [1], []],
+        [true, true, true, true],
+        [-1, -1, -1, -1],
+        new list[int],
+        2
+    );
+    expect_eq(take_ready(s), ok(0));
+    expect_eq(take_ready(s), ok(3));
+    finish(s, 0, false);
+    finish(s, 3, true);
+    expect_eq(map([0, 1, 2, 3], fn(i) => outcome(s, i)), ["failed", "skipped", "skipped", "ok"]);
+    expect(idle(s));
+}

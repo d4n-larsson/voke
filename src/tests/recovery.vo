@@ -1,0 +1,173 @@
+import std.json;
+import std.text;
+import tests.harness;
+
+# Twelve slow steps that each write their output in two parts, and a step joining them.
+const kill_file = "rule part for n in [\"01\", \"02\", \"03\", \"04\", \"05\", \"06\", \"07\", \"08\", \"09\", \"10\", \"11\", \"12\"] {\n    in = [\"src/\" + n]\n    out = [\"out/\" + n]\n    run = [\"sh\", \"-c\", \"printf a > out/$0; sleep 0.2; cat src/$0 >> out/$0\", n]\n}\nrule join {\n    in = outputs(\"part\")\n    out = [\"all.txt\"]\n    run = [\"sh\", \"-c\", \"cat \\\"$@\\\" > all.txt\", \"sh\", outputs(\"part\")]\n}\nrule all {\n    in = [\"all.txt\"]\n}\n";
+
+fn kill_project(name: str) uses file.read, file.write, process("sh") {
+    let files = [["Vokefile", kill_file]];
+    for n in ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"] {
+        push(files, ["src/" + n, n + "\n"]);
+    }
+    harness.fresh(name, files);
+}
+
+fn same_outputs(a: str, b: str) -> bool uses file.read {
+    for n in ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"] {
+        if harness.get(a, "out/" + n) != harness.get(b, "out/" + n) {
+            return false;
+        }
+    }
+    return harness.get(a, "all.txt") == harness.get(b, "all.txt");
+}
+
+test "kill -9 in the middle of a build: the next build ends as a build from scratch"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    kill_project("killed");
+    let _ = harness.sh_in(
+        "killed",
+        [],
+        "../../voke build -j 4 > /dev/null & sleep 0.5; kill -9 $!; sleep 0.5"
+    );
+    expect(not harness.exists("killed", "all.txt"));
+    let again = harness.voke("killed", "build -j 4");
+    expect_eq(again.code, 0);
+    kill_project("unkilled");
+    expect_eq(harness.voke("unkilled", "build -j 4").code, 0);
+    expect(same_outputs("killed", "unkilled"));
+    expect_eq(harness.voke("killed", "build --json").code, 0);
+    expect_eq(harness.count_status(harness.voke("killed", "build --json").stdout, "uptodate"), 14);
+}
+
+const small_graph = "rule gen {\n    in = [\"a.txt\"]\n    out = [\"gen.txt\"]\n    run = [\"sh\", \"-c\", \"sleep 0.1; cat a.txt > gen.txt\"]\n}\nrule copy for n in [\"x\", \"y\"] {\n    in = [\"gen.txt\"]\n    out = [n + \".txt\"]\n    run = [\"sh\", \"-c\", \"sleep 0.2; cp gen.txt $0.txt\", n]\n}\nrule all {\n    in = outputs(\"copy\")\n}\n";
+
+test "graph: voke graph prints the targets' steps and edges as sorted DOT"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("graph", [["Vokefile", small_graph], ["a.txt", "a\n"]]);
+    let out = harness.voke("graph", "graph");
+    expect_eq(out.code, 0);
+    let want = "digraph voke {\n  \"all\";\n  \"copy:x\";\n  \"copy:y\";\n  \"gen\";\n  \"copy:x\" -> \"all\";\n  \"copy:y\" -> \"all\";\n  \"gen\" -> \"copy:x\";\n  \"gen\" -> \"copy:y\";\n}\n";
+    expect_eq(out.stdout, want);
+    let part = harness.voke("graph", "graph copy:x");
+    expect_eq(
+        part.stdout,
+        "digraph voke {\n  \"copy:x\";\n  \"gen\";\n  \"gen\" -> \"copy:x\";\n}\n"
+    );
+}
+
+const json_graph = "rule c {\n    in = [\"main.src\"]\n    out = [\"main.out\"]\n    depfile = \"main.d\"\n    run = [\"sh\", \"-c\", \"cat main.src h.h > main.out; printf 'main.out: main.src h.h\\\\n' > main.d\"]\n}\nrule all {\n    in = [\"main.out\"]\n}\nrule spare {\n    run = [\"true\"]\n}\n";
+
+# A list field of the node line of a step, "<none>" when the step is not there.
+fn node_list(out: str, name: str, key: str) -> list[str] {
+    for e in harness.events(out) {
+        if value_or(json.text_field(e, "name"), "") == name {
+            let arr = value_or(json.as_array(value_or(json.member(e, key), json.Json.null)), []);
+            return map(arr, fn(x) => value_or(json.as_text(x), ""));
+        }
+    }
+    return ["<none>"];
+}
+
+test "graph: voke graph --json gives a line per step with what it reads, makes and runs"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("graph_json", [["Vokefile", json_graph], ["main.src", "m\n"], ["h.h", "h\n"]]);
+    let every = harness.voke("graph_json", "graph --json");
+    expect_eq(every.code, 0);
+    expect_eq(
+        map(harness.events(every.stdout), fn(e) => value_or(json.text_field(e, "name"), "")),
+        ["all", "c", "spare"]
+    );
+    let c = harness.events(every.stdout)[1];
+    expect_eq(value_or(json.text_field(c, "event"), ""), "node");
+    expect_eq(value_or(json.text_field(c, "rule"), ""), "c");
+    expect_eq(value_or(json.int_field(c, "line"), 0), 1);
+    expect_eq(value_or(json.int_field(c, "col"), 0), 6);
+    expect_eq(value_or(json.text_field(c, "depfile"), ""), "main.d");
+    expect_eq(node_list(every.stdout, "c", "in"), ["main.src"]);
+    expect_eq(node_list(every.stdout, "c", "out"), ["main.out"]);
+    expect_eq(node_list(every.stdout, "c", "run")[0], "sh");
+    expect_eq(node_list(every.stdout, "c", "discovered"), []);
+    expect_eq(node_list(every.stdout, "c", "needed_by"), ["all"]);
+    expect_eq(node_list(every.stdout, "all", "deps"), ["c"]);
+    expect_eq(harness.voke("graph_json", "build").code, 0);
+    let built = harness.voke("graph_json", "graph --json all");
+    expect_eq(node_list(built.stdout, "c", "discovered"), ["h.h"]);
+    expect_eq(node_list(built.stdout, "spare", "deps"), ["<none>"]);
+    expect(text.contains(harness.voke("graph_json", "graph").stdout, "\"spare\";"));
+}
+
+fn event_int(e: json.Json, key: str) -> int {
+    return value_or(json.int_field(e, key), -1);
+}
+
+test "profile: --profile writes one complete event per command, in slots that never overlap"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("profile", [["Vokefile", small_graph], ["a.txt", "a\n"]]);
+    expect_eq(harness.voke("profile", "build -j 2 --profile trace.json").code, 0);
+    let doc = value_or(json.parse_json(harness.get("profile", "trace.json")), json.Json.null);
+    let evs = value_or(
+        json.as_array(value_or(json.member(doc, "traceEvents"), json.Json.null)),
+        []
+    );
+    expect_eq(len(evs), 3);
+    let names = map(evs, fn(e) => value_or(json.text_field(e, "name"), ""));
+    sort(names);
+    expect_eq(names, ["copy:x", "copy:y", "gen"]);
+    for e in evs {
+        expect_eq(value_or(json.text_field(e, "ph"), ""), "X");
+        expect_eq(event_int(e, "pid"), 1);
+        expect(event_int(e, "tid") >= 1 and event_int(e, "tid") <= 2);
+        expect(event_int(e, "dur") >= 100000);
+        for f in evs {
+            let same_slot = event_int(e, "tid") == event_int(f, "tid") and e != f;
+            let overlap = event_int(e, "ts") < event_int(f, "ts") + event_int(f, "dur") and event_int(f, "ts") < event_int(e, "ts") + event_int(e, "dur");
+            expect(not (same_slot and overlap));
+        }
+    }
+    let copies = filter(evs, fn(e) => value_or(json.text_field(e, "name"), "") != "gen");
+    expect(event_int(copies[0], "tid") != event_int(copies[1], "tid"));
+}
+
+fn load_names() -> list[str] {
+    let out = new list[str];
+    for i in 0..2000 {
+        push(out, format("{:04}", i));
+    }
+    return out;
+}
+
+const load_file = "rule copy for f in glob(\"src/*.txt\") {\n    in = [f]\n    out = [\"out/\" + base(f)]\n    run = [\"cp\", f, \"out/\" + base(f)]\n}\nrule join {\n    in = outputs(\"copy\")\n    out = [\"all.txt\"]\n    run = [\"sh\", \"-c\", \"cat \\\"$@\\\" > all.txt\", \"sh\", outputs(\"copy\")]\n}\nrule all {\n    in = [\"all.txt\"]\n}\n";
+
+test "load: 2,000 copy steps and a join build from scratch with -j 8"
+    uses console, file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("load", [["Vokefile", load_file]]);
+    for n in load_names() {
+        harness.put("load", "src/" + n + ".txt", n + "\n");
+    }
+    let out = harness.voke_timed("load", "build -j 8 --json");
+    print("load: from scratch " + harness.get("load", "elapsed.ms") + " ms");
+    expect_eq(out.code, 0);
+    expect_eq(harness.summary(out.stdout, "ran"), 2001);
+    expect(text.starts_with(harness.get("load", "all.txt"), "0000\n0001\n"));
+}
+
+test "load: built again with nothing changed in under 5 s"
+    uses console, file.read("tmp/"), process("sh") {
+    let out = harness.voke_timed("load", "build -j 8 --json");
+    let ms = harness.number("load", "elapsed.ms");
+    print("load: nothing changed " + str(ms) + " ms");
+    expect_eq(harness.summary(out.stdout, "uptodate"), 2002);
+    expect(ms > 0 and ms < 5000);
+}
+
+test "load: built again with one source changed runs exactly two commands"
+    uses console, file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.put("load", "src/1234.txt", "changed\n");
+    let out = harness.voke_timed("load", "build -j 8 --json");
+    print("load: one source changed " + harness.get("load", "elapsed.ms") + " ms");
+    expect_eq(harness.summary(out.stdout, "ran"), 2);
+    expect_eq(harness.statuses(out.stdout)["copy:src/1234.txt"], "ran");
+    expect_eq(harness.statuses(out.stdout)["join"], "ran");
+    expect(text.contains(harness.get("load", "all.txt"), "1233\nchanged\n1235\n"));
+}

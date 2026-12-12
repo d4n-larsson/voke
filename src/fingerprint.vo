@@ -1,0 +1,246 @@
+import eval;
+import std.bytes;
+import std.crypto;
+import std.option;
+
+export record FileHash {
+    path: str;
+    hash: str;
+}
+
+export record OutHash {
+    path: str;
+    hash: str;
+    exec: bool;
+}
+
+export record EnvVal {
+    name: str;
+    is_set: bool;
+    value: str;
+}
+
+# What a step's decision depends on, as measured now (hash "" for a missing file).
+export record Observed {
+    rule: str;
+    env: list[EnvVal];
+    tool: FileHash;
+    inputs: list[FileHash];
+    disc: list[FileHash];
+}
+
+# The record of a step's last success.
+export record Entry {
+    name: str;
+    obs: Observed;
+    outs: list[OutHash];
+}
+
+# The SHA-256 of some text, in hex.
+export fn sha(s: str) -> str {
+    return bytes.to_hex(crypto.sha256(bytes.from_text(s)));
+}
+
+# The SHA-256 of some bytes, in hex.
+export fn sha_bytes(b: bytes) -> str {
+    return bytes.to_hex(crypto.sha256(b));
+}
+
+fn field(s: str) -> str {
+    return str(len(s)) + ":" + s;
+}
+
+fn fields(xs: list[str]) -> str {
+    return field(join(map(xs, field), ""));
+}
+
+# The hash of the parts of a rule that decide what its command does.
+export fn rule_hash(inst: eval.Inst) -> str {
+    let parts = [
+        fields(inst.run),
+        fields(inst.inputs),
+        fields(inst.outputs),
+        fields(inst.env),
+        field(inst.depfile),
+        field(str(inst.sandbox))
+    ];
+    return sha(join(parts, ""));
+}
+
+fn file_hashes(fs: list[FileHash]) -> str {
+    return fields(map(fs, fn(f) => field(f.path) + field(f.hash)));
+}
+
+# The fingerprint of a step: everything its result depends on.
+export fn fingerprint(o: Observed) -> str {
+    let env_part = fields(map(
+        o.env,
+        fn(e) => field(e.name) + field(str(e.is_set)) + field(e.value)
+    ));
+    let parts = [
+        field(o.rule),
+        env_part,
+        field(o.tool.path) + field(o.tool.hash),
+        file_hashes(o.inputs),
+        file_hashes(o.disc)
+    ];
+    return sha(join(parts, ""));
+}
+
+fn env_reasons(o: Observed, prev: Observed, out: list[str]) {
+    for i, e in o.env {
+        if i >= len(prev.env) or prev.env[i] != e {
+            push(out, "env changed: " + e.name);
+        }
+    }
+}
+
+fn file_reasons(
+    now: list[FileHash],
+    before: list[FileHash],
+    rebuilt: map[str, bool],
+    out: list[str]
+) {
+    for i, f in now {
+        if has(rebuilt, f.path) {
+            push(out, "input will be rebuilt: " + f.path);
+        } else if i >= len(before) or before[i] != f {
+            push(out, "input changed: " + f.path);
+        }
+    }
+}
+
+fn output_reasons(outs: list[FileHash], prev: Entry, out: list[str]) {
+    for o in outs {
+        if o.hash == "" {
+            push(out, "output missing: " + o.path);
+        }
+    }
+    for i, o in outs {
+        let recorded = i < len(prev.outs) and prev.outs[i].hash == o.hash;
+        if o.hash != "" and not recorded {
+            push(out, "output modified: " + o.path);
+        }
+    }
+}
+
+# Why a step must run, in the order and words of the spec; empty when it is up to date.
+# outs are its outputs' current hashes; rebuilt the paths that steps that would run make (-n).
+export fn reasons(
+    o: Observed,
+    prev: option.Option[Entry],
+    outs: list[FileHash],
+    rebuilt: map[str, bool]
+) -> list[str] {
+    if len(outs) == 0 {
+        return ["no outputs"];
+    }
+    match prev {
+        case none {
+            return ["new"];
+        }
+        case some(p) {
+            if p.obs.rule != o.rule {
+                return ["rule changed"];
+            }
+            let out = new list[str];
+            env_reasons(o, p.obs, out);
+            if has(rebuilt, o.tool.path) or o.tool != p.obs.tool {
+                push(out, "tool changed: " + o.tool.path);
+            }
+            file_reasons(o.inputs, p.obs.inputs, rebuilt, out);
+            file_reasons(o.disc, p.obs.disc, rebuilt, out);
+            output_reasons(outs, p, out);
+            return out;
+        }
+    }
+}
+
+fn sample(inputs: list[str], tool: str, env_vals: list[str]) -> Observed {
+    return new Observed {
+        rule: sha("rule"),
+        env: map(env_vals, fn(v) => new EnvVal { name: "V", is_set: true, value: v }),
+        tool: new FileHash { path: "tool", hash: sha(tool) },
+        inputs: map(inputs, fn(c) => new FileHash { path: "in", hash: sha(c) }),
+        disc: []
+    };
+}
+
+fn flip(s: str, at: int) -> str {
+    let cs = chars(s);
+    if len(cs) == 0 {
+        return "x";
+    }
+    let k = (at % len(cs) + len(cs)) % len(cs);
+    var c = "a";
+    if cs[k] == "a" {
+        set c = "b";
+    }
+    set cs[k] = c;
+    return join(cs, "");
+}
+
+prop "changing a byte of an input, the program or an env value changes the fingerprint" (
+    inputs: list[str],
+    tool: str,
+    env_vals: list[str],
+    which: int,
+    at: int
+) {
+    let before = fingerprint(sample(inputs, tool, env_vals));
+    let k = (which % 3 + 3) % 3;
+    let ins = slice(inputs, 0, len(inputs));
+    let envs = slice(env_vals, 0, len(env_vals));
+    var t = tool;
+    if k == 0 and len(ins) > 0 {
+        set ins[(at % len(ins) + len(ins)) % len(ins)] = flip(
+            ins[(at % len(ins) + len(ins)) % len(ins)],
+            at
+        );
+    } else if k == 1 and len(envs) > 0 {
+        set envs[0] = flip(envs[0], at);
+    } else {
+        set t = flip(tool, at);
+    }
+    expect(fingerprint(sample(ins, t, envs)) != before);
+}
+
+fn entry_of(o: Observed, outs: list[str]) -> Entry {
+    return new Entry {
+        name: "s",
+        obs: o,
+        outs: map(outs, fn(h) => new OutHash { path: "out", hash: h, exec: false })
+    };
+}
+
+test "reasons follow the table order and exclusive ones stand alone" {
+    let o = sample(["a"], "t", ["1"]);
+    let none_rebuilt = new map[str, bool];
+    let outs = [new FileHash { path: "out", hash: "h" }];
+    expect_eq(reasons(o, option.Option.none, outs, none_rebuilt), ["new"]);
+    expect_eq(reasons(o, option.Option.some(entry_of(o, ["h"])), [], none_rebuilt), ["no outputs"]);
+    expect_eq(
+        reasons(o, option.Option.some(entry_of(o, ["h"])), outs, none_rebuilt),
+        new list[str]
+    );
+    let changed = sample(["b"], "u", ["2"]);
+    let got = reasons(changed, option.Option.some(entry_of(o, ["other"])), outs, none_rebuilt);
+    expect_eq(got, [
+        "env changed: V",
+        "tool changed: tool",
+        "input changed: in",
+        "output modified: out"
+    ]);
+    let rebuilt = new map[str, bool];
+    set rebuilt["in"] = true;
+    let missing = [new FileHash { path: "out", hash: "" }];
+    expect_eq(reasons(o, option.Option.some(entry_of(o, ["h"])), missing, rebuilt), [
+        "input will be rebuilt: in",
+        "output missing: out"
+    ]);
+    let other_rule = sample(["a"], "t", ["1"]);
+    set other_rule.rule = sha("other");
+    expect_eq(reasons(other_rule, option.Option.some(entry_of(o, ["h"])), outs, none_rebuilt), [
+        "rule changed"
+    ]);
+}

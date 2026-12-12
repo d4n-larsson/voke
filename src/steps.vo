@@ -1,0 +1,250 @@
+import eval;
+import fingerprint;
+import graph;
+import paths;
+import std.bytes;
+import std.option;
+import std.process;
+import std.text;
+import store;
+
+# What a build knows while it runs: the graph, the last successes, and the hashes it has read.
+export record Ctx {
+    root: str;
+    g: graph.Graph;
+    entries: map[str, fingerprint.Entry];
+    memo: map[str, str];
+    tools: map[str, fingerprint.FileHash];
+    path_var: str;
+    abs_root: str;
+    rebuilt: map[str, bool];
+    stamps: map[str, store.Stamp];
+    started: int;
+}
+
+# A step's state now and why it must run (empty: up to date).
+export record Decision {
+    obs: fingerprint.Observed;
+    reasons: list[str];
+}
+
+# The hash of a project file's content ("" when missing), read once per build.
+export fn hash_of(ctx: Ctx, p: str) -> str uses file.read {
+    if has(ctx.memo, p) {
+        return ctx.memo[p];
+    }
+    let h = store.stamped_hash(ctx.root + p, p, ctx.stamps, ctx.started);
+    set ctx.memo[p] = h;
+    return h;
+}
+
+const find_script = "set -f; IFS=:; for d in $PATH; do f=\"${d:-.}/$1\"; if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf %s \"$f\" >&2; exec cat -- \"$f\"; fi; done; exit 127";
+
+fn text_of(b: bytes) -> str {
+    return value_or(bytes.to_text(b), "");
+}
+
+# The program of a step, resolved as a shell would, with the hash of its content.
+export fn tool_of(ctx: Ctx, program: str) -> fingerprint.FileHash uses file.read, process("sh") {
+    if text.contains(program, "/") {
+        return new fingerprint.FileHash { path: program, hash: hash_of(ctx, program) };
+    }
+    if has(ctx.tools, program) {
+        return ctx.tools[program];
+    }
+    var found = new fingerprint.FileHash { path: program, hash: "" };
+    let argv = ["-c", find_script, "sh", program];
+    match process.run_with_bytes(
+        "sh",
+        argv,
+        bytes.from_text(""),
+        ["PATH=" + ctx.path_var],
+        store.dir_arg(
+            ctx.root
+        )
+    ) {
+        case ok(o) {
+            if o.code == 0 {
+                set found = new fingerprint.FileHash {
+                    path: text_of(o.stderr),
+                    hash: fingerprint.sha_bytes(o.stdout)
+                };
+            }
+        }
+        case err(_) {
+        }
+    }
+    set ctx.tools[program] = found;
+    return found;
+}
+
+fn env_val(name: str) -> fingerprint.EnvVal uses env {
+    match env(name) {
+        case ok(v) {
+            return new fingerprint.EnvVal { name: name, is_set: true, value: v };
+        }
+        case err(_) {
+            return new fingerprint.EnvVal { name: name, is_set: false, value: "" };
+        }
+    }
+}
+
+# The last success of a step, if any.
+export fn prev(ctx: Ctx, name: str) -> option.Option[fingerprint.Entry] {
+    if has(ctx.entries, name) {
+        return option.Option.some(ctx.entries[name]);
+    }
+    return option.Option.none;
+}
+
+fn file_hashes(ctx: Ctx, ps: list[str]) -> list[fingerprint.FileHash] uses file.read {
+    return map(ps, fn(p) => new fingerprint.FileHash { path: p, hash: hash_of(ctx, p) });
+}
+
+fn last_discovered(ctx: Ctx, name: str) -> list[str] {
+    match prev(ctx, name) {
+        case some(e) {
+            return map(e.obs.disc, fn(f) => f.path);
+        }
+        case none {
+            return new list[str];
+        }
+    }
+}
+
+# Measures a step and decides whether it must run.
+export fn decide(ctx: Ctx, inst: eval.Inst) -> Decision uses file.read, env, process("sh") {
+    let obs = new fingerprint.Observed {
+        rule: fingerprint.rule_hash(inst),
+        env: map(inst.env, fn(n) => env_val(n)),
+        tool: tool_of(ctx, inst.run[0]),
+        inputs: file_hashes(ctx, inst.inputs),
+        disc: file_hashes(ctx, last_discovered(ctx, inst.name))
+    };
+    let outs = file_hashes(ctx, inst.outputs);
+    return new Decision {
+        obs: obs,
+        reasons: fingerprint.reasons(obs, prev(ctx, inst.name), outs, ctx.rebuilt)
+    };
+}
+
+fn record_success(
+    ctx: Ctx,
+    inst: eval.Inst,
+    obs: fingerprint.Observed,
+    outs: list[fingerprint.OutHash]
+) -> result[void] uses file.write, file.delete {
+    for o in outs {
+        set ctx.memo[o.path] = o.hash;
+    }
+    if len(inst.outputs) == 0 {
+        return ok();
+    }
+    let e = new fingerprint.Entry { name: inst.name, obs: obs, outs: outs };
+    try store.write_manifest(ctx.root, fingerprint.fingerprint(obs), outs);
+    try store.append(ctx.root, e);
+    set ctx.entries[inst.name] = e;
+    return ok();
+}
+
+# Writes a step's outputs back from the cache when its fingerprint succeeded before.
+export fn try_restore(ctx: Ctx, inst: eval.Inst, d: Decision) -> bool
+    uses file.read, file.write, file.delete {
+    if len(inst.outputs) == 0 {
+        return false;
+    }
+    match store.read_manifest(ctx.root, fingerprint.fingerprint(d.obs)) {
+        case some(outs) {
+            if map(outs, fn(o) => o.path) != inst.outputs {
+                return false;
+            }
+            match store.restore(ctx.root, outs) {
+                case ok() {
+                    return record_success(ctx, inst, d.obs, outs) == ok();
+                }
+                case err(_) {
+                    return false;
+                }
+            }
+        }
+        case none {
+            return false;
+        }
+    }
+}
+
+# The discovered inputs of a depfile's dependencies: project paths only, not declared ones,
+# sorted; err for one that another step makes that this one does not depend on.
+export fn discovered(g: graph.Graph, i: int, deps: list[str], abs_root: str) -> result[list[str]] {
+    let inst = g.insts[i];
+    let seen = new map[str, bool];
+    for p in inst.inputs {
+        set seen[p] = true;
+    }
+    let out = new list[str];
+    for d in deps {
+        let p = paths.project_path(d, abs_root);
+        if p == "" or has(seen, p) or paths.is_state(p) {
+            continue;
+        }
+        set seen[p] = true;
+        let m = graph.maker_of(g, p);
+        if m >= 0 and m != i and not graph.depends_on(g, i, m) {
+            return err(
+                "undeclared dependency on generated file " + p + " (made by " + g.insts[m].name + ")"
+            );
+        }
+        push(out, p);
+    }
+    sort(out);
+    return ok(out);
+}
+
+# Records a step whose command succeeded; err when what it did makes it fail.
+export fn record_run(
+    ctx: Ctx,
+    i: int,
+    d: Decision,
+    outs: list[fingerprint.OutHash],
+    deps: list[str]
+) -> result[void] uses file.read, file.write, file.delete {
+    let inst = ctx.g.insts[i];
+    let disc = try discovered(ctx.g, i, deps, ctx.abs_root);
+    for p in disc {
+        remove(ctx.memo, p);
+    }
+    let obs = clone(d.obs);
+    set obs.disc = file_hashes(ctx, disc);
+    return record_success(ctx, inst, obs, outs);
+}
+
+# Forgets the hashes of a failed step's outputs: they may have changed.
+export fn forget_outputs(ctx: Ctx, inst: eval.Inst) {
+    for o in inst.outputs {
+        remove(ctx.memo, o);
+    }
+}
+
+# The environment a step's command gets, and its program as the command line names it.
+export fn command_env(inst: eval.Inst) -> list[str] uses env {
+    if inst.sandbox {
+        return process.inherited(inst.env);
+    }
+    let names = ["PATH", "HOME"];
+    for n in inst.env {
+        if n != "PATH" and n != "HOME" {
+            push(names, n);
+        }
+    }
+    return process.inherited(names);
+}
+
+# The files copied into a step's sandbox: its inputs, and its program if that is a project file.
+export fn sandbox_files(ctx: Ctx, inst: eval.Inst) -> list[str] uses file.read {
+    let out = slice(inst.inputs, 0, len(inst.inputs));
+    let p = inst.run[0];
+    if text.contains(p, "/") and paths.valid(p) and store.is_file(ctx.root + p) and not any(out, fn(x) => x == p) {
+        push(out, p);
+    }
+    return out;
+}

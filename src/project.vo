@@ -1,0 +1,340 @@
+import eval;
+import graph;
+import parse;
+import paths;
+import std.fs;
+import store;
+import syntax;
+import typecheck;
+
+fn walk_into(root: str, rel: str, out: list[str]) uses file.read {
+    var dir = root + rel;
+    if dir == "" {
+        set dir = "./";
+    }
+    match fs.list_dir(dir) {
+        case ok(entries) {
+            for e in entries {
+                let p = join_rel(rel, e.name);
+                if paths.is_state(p) {
+                    continue;
+                }
+                match e.info {
+                    case directory {
+                        if not e.link {
+                            walk_into(root, p + "/", out);
+                        }
+                    }
+                    case missing {
+                    }
+                    case file(_), other {
+                        push(out, p);
+                    }
+                }
+            }
+        }
+        case err(_) {
+        }
+    }
+}
+
+fn join_rel(rel: str, name: str) -> str {
+    return rel + name;
+}
+
+# The project files matching a glob pattern, sorted by bytes, never under .voke/.
+export fn glob_disk(root: str, pattern: str) -> list[str] uses file.read {
+    let start = paths.glob_root(pattern);
+    if start == pattern {
+        if paths.valid(pattern) and not paths.is_state(pattern) and store.is_file(root + pattern) {
+            return [pattern];
+        }
+        return new list[str];
+    }
+    let found = new list[str];
+    if start == "" {
+        walk_into(root, "", found);
+    } else {
+        walk_into(root, start + "/", found);
+    }
+    let out = filter(found, fn(p) => paths.glob_match(pattern, p));
+    sort(out);
+    return out;
+}
+
+fn outputs_of(prog: eval.Program) -> map[str, bool] {
+    let out = new map[str, bool];
+    for inst in prog.insts {
+        for o in inst.outputs {
+            set out[o] = true;
+        }
+    }
+    return out;
+}
+
+# Whether every output a glob found is already excluded from globs.
+fn settled(prog: eval.Program, outs: map[str, bool], excluded: map[str, bool]) -> bool {
+    return all(prog.globbed, fn(p) => not has(outs, p) or has(excluded, p));
+}
+
+# Checks and evaluates the text of a build file into its checked graph, or gives every error of
+# the first stage that finds any (syntax, names and types, evaluation, the graph), sorted by place
+# and one per place. A glob never gives an output of a rule: the file is evaluated again without
+# those until the outputs settle.
+export fn from_source[E: effects](
+    src: str,
+    overrides: map[str, str],
+    glob: fn(str) -> list[str] uses E,
+    exists: fn(str) -> bool uses E
+) -> result[graph.Graph, list[syntax.Diag]] uses E {
+    return map_err(stages(src, overrides, glob, exists), syntax.tidy);
+}
+
+fn stages[E: effects](
+    src: str,
+    overrides: map[str, str],
+    glob: fn(str) -> list[str] uses E,
+    exists: fn(str) -> bool uses E
+) -> result[graph.Graph, list[syntax.Diag]] uses E {
+    let stmts = try parse.parse(src);
+    try typecheck.check(stmts, overrides);
+    var excluded = new map[str, bool];
+    var prog = try eval.evaluate(stmts, overrides, glob, excluded);
+    for _ in 0..8 {
+        let outs = outputs_of(prog);
+        if settled(prog, outs, excluded) {
+            break;
+        }
+        set excluded = outs;
+        set prog = try eval.evaluate(stmts, overrides, glob, excluded);
+    }
+    return graph.build(prog, exists);
+}
+
+# Reads the build file and gives its checked graph.
+export fn load(
+    root: str,
+    file: str,
+    overrides: map[str, str]
+) -> result[graph.Graph, list[syntax.Diag]] uses file.read {
+    if not store.is_file(file) {
+        return err([
+            syntax.nowhere(
+                "no-build-file",
+                "no build file " + file + " here (-f FILE names another)"
+            )
+        ]);
+    }
+    let src = try map_err(read_file(file), fn(e) => [syntax.nowhere("io", file + ": " + e)]);
+    return from_source(
+        src,
+        overrides,
+        fn(p) => glob_disk(root, p),
+        fn(p) => store.is_file(root + p)
+    );
+}
+
+# The graph of a build file whose disk holds just the given files.
+fn on_disk(src: str, files: list[str]) -> result[graph.Graph, list[syntax.Diag]] {
+    let glob: fn(str) -> list[str] = fn(pattern) => filter(
+        files,
+        fn(f) => paths.glob_match(pattern, f)
+    );
+    return from_source(src, new map[str, str], glob, fn(p) => any(files, fn(f) => f == p));
+}
+
+# Where each error of a build file is, its kind and its text, as "LINE:COL: KIND: TEXT".
+fn errors(src: str) -> list[str] {
+    match on_disk(src, ["a.txt", "src/x.c", "src/sub/y.c", "out/x.o"]) {
+        case ok(_) {
+            return new list[str];
+        }
+        case err(ds) {
+            return map(ds, fn(d) => format("{}:{}: {}: {}", d.pos.line, d.pos.col, d.kind, d.text));
+        }
+    }
+}
+
+# Where the first error of a build file is, and its text.
+fn first_error(src: str) -> str {
+    match on_disk(src, ["a.txt", "src/x.c", "src/sub/y.c", "out/x.o"]) {
+        case ok(_) {
+            return "no error";
+        }
+        case err(ds) {
+            return format("{}:{}: {}", ds[0].pos.line, ds[0].pos.col, ds[0].text);
+        }
+    }
+}
+
+fn starts(s: str, prefix: str) -> bool {
+    return len(s) >= len(prefix) and slice(s, 0, len(prefix)) == prefix;
+}
+
+test "checker: a syntax error is at the offending token" {
+    expect(starts(first_error("rule a {\n  in = [\"a.txt\"\n}"), "3:1: expected"));
+    expect(starts(first_error("let = \"x\""), "1:5: expected a name"));
+    expect(starts(first_error("pool p = 65"), "1:10: expected an integer"));
+    expect(starts(first_error("let s = \"no end"), "1:9: expected"));
+}
+
+test "checker: a name used before it is defined, or not at all, is at the name" {
+    expect_eq(first_error("rule r {\n  in = [x]\n}\nlet x = \"a.txt\""), "2:9: undefined: x");
+    expect_eq(first_error("let x = nope(\"a\")"), "1:9: undefined: nope");
+    expect(starts(first_error("rule r { in = outputs(\"r\") }"), "1:15: undefined: r"));
+}
+
+test "checker: a name defined twice is at the second definition" {
+    expect_eq(first_error("let a = \"x\"\nlet a = \"y\""), "2:5: already defined: a");
+    expect_eq(
+        first_error("rule r { run = [\"t\"] }\nrule r { run = [\"t\"] }"),
+        "2:6: already defined: r"
+    );
+    expect_eq(
+        first_error("rule r for s in [\"a\"] {\n  let s = \"b\"\n}"),
+        "2:7: already defined: s"
+    );
+}
+
+test "checker: a value of the wrong type is at the expression" {
+    expect(starts(first_error("let a = [\"x\"] + \"y\""), "1:9: type"));
+    expect(starts(first_error("rule r {\n  run = [\"t\"]\n  depfile = [\"d\"]\n}"), "3:13: type"));
+    expect(starts(first_error("rule r {\n  in = \"a.txt\"\n}"), "2:8: type"));
+    expect(starts(first_error("let a = [true]"), "1:10: type"));
+    expect(starts(first_error("rule r for x in \"a\" { }"), "1:17: type"));
+}
+
+test "checker: an unknown field, a field given twice and out without run are at the field" {
+    expect(starts(first_error("rule r {\n  colour = \"red\"\n}"), "2:3: unknown field `colour`"));
+    expect(starts(
+        first_error("rule r {\n  run = [\"a\"]\n  run = [\"b\"]\n}"),
+        "3:3: field `run`"
+    ));
+    expect(starts(first_error("rule r {\n  out = [\"o\"]\n}"), "2:3: field `out`"));
+}
+
+test "checker: sandbox with depfile is at the depfile field, an undeclared pool at the pool field" {
+    let both = "rule r {\n  run = [\"t\"]\n  out = [\"o\"]\n  depfile = \"o.d\"\n  sandbox = true\n}";
+    expect(starts(first_error(both), "4:3: depfile"));
+    expect_eq(
+        first_error("pool p = 1\nrule r {\n  run = [\"t\"]\n  pool = \"q\"\n}"),
+        "4:3: undefined pool: q"
+    );
+}
+
+test "checker: a bad path is at its field" {
+    expect(starts(
+        first_error("rule r {\n  in = [\"a.txt\", \"./a.txt\"]\n}"),
+        "2:3: bad path: \"./a.txt\""
+    ));
+    expect(starts(
+        first_error("rule r {\n  run = [\"t\"]\n  out = [\"a//b\"]\n}"),
+        "3:3: bad path: \"a//b\""
+    ));
+    expect(starts(
+        first_error("rule r {\n  run = [\"t\"]\n  depfile = \"x/../y\"\n}"),
+        "3:3: bad path: \"x/../y\""
+    ));
+}
+
+test "checker: two instances with the same output are at the second one's out" {
+    let src = "rule c for f in glob(\"src/**/*.c\") {\n  out = [\"o\"]\n  run = [\"t\"]\n}";
+    expect_eq(first_error(src), "2:3: output o is made by both c:src/x.c and c:src/sub/y.c");
+}
+
+test "checker: an input no rule makes and not on disk is at the in field" {
+    expect_eq(
+        first_error("rule r {\n  in = [\"a.txt\", \"b.txt\"]\n}"),
+        "2:3: no rule makes b.txt and it is not a file"
+    );
+}
+
+test "checker: a cycle is at the rule of a step in it, naming the instances" {
+    let src = "rule a {\n  in = [\"c\"]\n  out = [\"a\"]\n  run = [\"t\"]\n}\nrule b {\n  in = [\"a\"]\n  out = [\"b\"]\n  run = [\"t\"]\n}\nrule c {\n  in = [\"b\"]\n  out = [\"c\"]\n  run = [\"t\"]\n}";
+    expect_eq(first_error(src), "1:6: cycle: a -> b -> c -> a");
+    expect_eq(
+        first_error("rule s {\n  in = [\"s\"]\n  out = [\"s\"]\n  run = [\"t\"]\n}"),
+        "1:6: cycle: s -> s"
+    );
+}
+
+test "evaluation: lists splice, stem, dir and base, and glob never gives an output" {
+    let src = "let fl = [\"-O\", \"-g\"]\nrule c for f in glob(\"src/**/*.c\") + glob(\"*.gz\") + glob(\"out/*\") {\n  out = [\"out/\" + stem(f) + \".o\"]\n  run = [\"cc\", fl, dir(f), base(f)]\n}";
+    match on_disk(src, ["src/x.c", "a.tar.gz", "out/x.o", "out/a.tar.o"]) {
+        case ok(g) {
+            expect_eq(map(g.insts, fn(i) => i.name), ["c:src/x.c", "c:a.tar.gz"]);
+            expect_eq(g.insts[0].run, ["cc", "-O", "-g", "src", "x.c"]);
+            expect_eq(g.insts[1].outputs, ["out/a.tar.o"]);
+        }
+        case err(ds) {
+            expect_eq(ds[0].text, "");
+        }
+    }
+}
+
+test "checker: every syntax error, each statement resuming at the next one in column 1" {
+    let src = "rule a {\n  in = [\"a.txt\"\n}\nlet ok = \"x\"\nlet b = \"x\\q\"\nrule c { in = [\"a.txt\"] ; }\npool p = 99\n";
+    expect_eq(errors(src), [
+        "3:1: syntax: expected `,` or `]`, found `}`",
+        "5:11: syntax: expected one of the escapes \\\" \\\\ \\n \\t",
+        "6:25: syntax: expected a name, a string or punctuation, found `;`",
+        "7:10: syntax: expected an integer from 1 to 64, found 99"
+    ]);
+}
+
+test "checker: every name and type error, a let with an error never reported again" {
+    let src = "let a = nope(\"x\")\nlet b = a + [\"y\"]\nlet c = \"s\" + [\"t\"]\nrule r {\n  in = [b, c, d]\n  colour = \"red\"\n}\nrule r {\n  out = [\"o\"]\n}\nlet a = \"again\"\nlet self = self\n";
+    expect_eq(errors(src), [
+        "1:9: undefined: undefined: nope",
+        "3:9: type: type error: `+` joins two strings or two lists, not a str and a list",
+        "5:15: undefined: undefined: d",
+        "6:3: field: unknown field `colour`",
+        "8:6: duplicate: already defined: r",
+        "9:3: field: field `out` needs `run`",
+        "11:5: duplicate: already defined: a",
+        "12:12: undefined: undefined: self"
+    ]);
+}
+
+test "checker: every evaluation error, one per place, and then no graph errors" {
+    let src = "rule c for f in glob(\"src/**/*.c\") {\n  run = [\"cc\"]\n  out = [\"../\" + f]\n}\nrule d {\n  in = [\"never.txt\"]\n  run = [\"t\"]\n  pool = \"none\"\n}\nrule e {\n  in = outputs(\"later\")\n}\n";
+    expect_eq(errors(src), [
+        "3:3: path: bad path: \"../src/x.c\" (paths are relative to the project, without ./ or ..)",
+        "8:3: undefined: undefined pool: none",
+        "11:8: undefined: undefined: later (outputs() needs a rule defined earlier)"
+    ]);
+}
+
+test "checker: every output made twice and every missing input, and a cycle" {
+    let src = "rule a {\n  in = [\"b\", \"gone\"]\n  out = [\"a\"]\n  run = [\"t\"]\n}\nrule b {\n  in = [\"a\"]\n  out = [\"b\", \"a\"]\n  run = [\"t\"]\n}\nrule z {\n  in = [\"lost\"]\n}\n";
+    expect_eq(errors(src), [
+        "1:6: cycle: cycle: a -> b -> a",
+        "2:3: missing-input: no rule makes gone and it is not a file",
+        "8:3: duplicate-output: output a is made by both a and b",
+        "12:3: missing-input: no rule makes lost and it is not a file"
+    ]);
+}
+
+# Each error's place and suggestion, as "LINE:COL SUGGESTION".
+fn suggestions(src: str) -> list[str] {
+    match on_disk(src, ["a.txt"]) {
+        case ok(_) {
+            return new list[str];
+        }
+        case err(ds) {
+            return map(ds, fn(d) => format("{}:{} {}", d.pos.line, d.pos.col, d.suggestion));
+        }
+    }
+}
+
+test "checker: an unknown name, function or field suggests the closest one in scope" {
+    let src = "let src = \"a.txt\"\nrule r {\n  in = [srcs]\n  dpefile = \"d\"\n  colour = \"x\"\n}\nlet x = glb(\"*\")\n";
+    expect_eq(suggestions(src), ["3:9 src", "4:3 depfile", "5:3 ", "7:9 glob"]);
+}
+
+test "checker: an unknown pool, outputs() rule or input suggests the closest one" {
+    let src = "pool link = 1\nrule gen {\n  out = [\"gen.txt\"]\n  run = [\"t\"]\n}\nrule r {\n  in = outputs(\"gne\")\n}\nrule p {\n  run = [\"t\"]\n  pool = \"lnk\"\n}\n";
+    expect_eq(suggestions(src), ["7:8 gen", "11:3 link"]);
+    let missing = "rule gen {\n  out = [\"gen.txt\"]\n  run = [\"t\"]\n}\nrule r {\n  in = [\"gen.tx\"]\n}\n";
+    expect_eq(suggestions(missing), ["6:3 gen.txt"]);
+}

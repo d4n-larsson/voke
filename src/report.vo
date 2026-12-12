@@ -1,0 +1,365 @@
+import eval;
+import std.json;
+import std.text;
+import syntax;
+
+# The version of the JSON lines voke writes, the "v" of each: it grows when a field changes its meaning
+# or goes away, not when one is added.
+export const schema = 1;
+
+# How a step ended, for the text and JSON reports.
+export record Outcome {
+    name: str;
+    status: str;
+    reasons: list[str];
+    ms: int;
+    code: int;
+    stdout: str;
+    stderr: str;
+    error: str;
+    # Bytes cut from the middle of stdout and stderr by --max-output.
+    stdout_cut: int;
+    stderr_cut: int;
+}
+
+export record Counts {
+    ran: int;
+    restored: int;
+    uptodate: int;
+    failed: int;
+    skipped: int;
+    wouldrun: int;
+}
+
+export fn no_counts() -> Counts {
+    return new Counts { ran: 0, restored: 0, uptodate: 0, failed: 0, skipped: 0, wouldrun: 0 };
+}
+
+export fn count(c: Counts, status: str) {
+    match status {
+        case "ran" {
+            set c.ran = c.ran + 1;
+        }
+        case "restored" {
+            set c.restored = c.restored + 1;
+        }
+        case "uptodate" {
+            set c.uptodate = c.uptodate + 1;
+        }
+        case "failed" {
+            set c.failed = c.failed + 1;
+        }
+        case "skipped" {
+            set c.skipped = c.skipped + 1;
+        }
+        else {
+            set c.wouldrun = c.wouldrun + 1;
+        }
+    }
+}
+
+fn with_newline(s: str) -> str {
+    if s == "" or text.ends_with(s, "\n") {
+        return s;
+    }
+    return s + "\n";
+}
+
+# The text block of a step that ran, was restored or failed; "" for the others.
+#     block(new Outcome { name: "a", status: "restored", reasons: [], ms: 0, code: -1, stdout: "", stderr: "", error: "", stdout_cut: 0, stderr_cut: 0 }, false) is "== a (restored)\n"
+export fn block(o: Outcome, explain: bool) -> str {
+    var head = "== " + o.name;
+    match o.status {
+        case "ran" {
+        }
+        case "restored" {
+            set head = head + " (restored)";
+        }
+        case "failed" {
+            set head = head + " FAILED (exit " + str(o.code) + ")";
+        }
+        else {
+            return "";
+        }
+    }
+    var out = head + "\n";
+    if explain {
+        set out = out + "   because: " + join(o.reasons, "; ") + "\n";
+    }
+    set out = out + with_newline(o.stdout) + with_newline(o.stderr);
+    if o.status == "failed" and not text.starts_with(o.error, "exit status") {
+        set out = out + "voke: " + o.name + ": " + o.error + "\n";
+    }
+    return out;
+}
+
+# A reason as JSON: its kind, and the path or (for `env changed`) the name it is about.
+#     json.write_json(reason_json("new")) == ok(`{"kind":"new"}`) is true
+#     json.write_json(reason_json("input changed: a: b.c")) == ok(`{"kind":"input changed","path":"a: b.c"}`) is true
+#     json.write_json(reason_json("env changed: CC")) == ok(`{"kind":"env changed","name":"CC"}`) is true
+export fn reason_json(r: str) -> json.Json {
+    let m = new map[str, json.Json];
+    let i = find(r, ": ");
+    if i < 0 {
+        set m["kind"] = json.Json.text(r);
+        return json.Json.object(m);
+    }
+    let kind = slice(r, 0, i);
+    set m["kind"] = json.Json.text(kind);
+    var key = "path";
+    if kind == "env changed" {
+        set key = "name";
+    }
+    set m[key] = json.Json.text(slice(r, i + 2, len(r)));
+    return json.Json.object(m);
+}
+
+# A command's output with at most `limit` of its bytes kept (0: all), and how many were cut.
+export record Kept {
+    text: str;
+    cut: int;
+}
+
+fn continues(s: str, i: int) -> bool {
+    let b = byte_at(s, i);
+    return b >= 128 and b < 192;
+}
+
+# Keeps the first and last limit/2 bytes of s, cut at character boundaries, with a line between
+# saying how many bytes were cut.
+#     keep("abcdefgh", 4).text is "ab\n[voke: 4 bytes cut]\ngh"
+#     keep("åäö", 3).cut is 6
+#     keep("abc", 0).cut is 0
+export fn keep(s: str, limit: int) -> Kept {
+    if limit <= 0 or len(s) <= limit {
+        return new Kept { text: s, cut: 0 };
+    }
+    var head = limit / 2;
+    while head > 0 and continues(s, head) {
+        set head = head - 1;
+    }
+    var tail = len(s) - limit / 2;
+    while tail < len(s) and continues(s, tail) {
+        set tail = tail + 1;
+    }
+    let dropped = tail - head;
+    let note = "\n[voke: " + str(dropped) + " bytes cut]\n";
+    return new Kept { text: slice(s, 0, head) + note + slice(s, tail, len(s)), cut: dropped };
+}
+
+# The JSON line of a step.
+export fn step_json(o: Outcome) -> str {
+    let m = new map[str, json.Json];
+    set m["v"] = json.Json.integer(schema);
+    set m["event"] = json.Json.text("step");
+    set m["name"] = json.Json.text(o.name);
+    set m["status"] = json.Json.text(o.status);
+    set m["reasons"] = json.Json.array(map(o.reasons, reason_json));
+    set m["ms"] = json.Json.integer(o.ms);
+    set m["exit"] = json.Json.null;
+    if o.code >= 0 {
+        set m["exit"] = json.Json.integer(o.code);
+    }
+    set m["stdout"] = json.Json.text(o.stdout);
+    set m["stderr"] = json.Json.text(o.stderr);
+    set m["stdout_cut"] = json.Json.integer(o.stdout_cut);
+    set m["stderr_cut"] = json.Json.integer(o.stderr_cut);
+    if o.status == "failed" {
+        set m["error"] = json.Json.text(o.error);
+    }
+    return value_or(json.write_json(json.Json.object(m)), "");
+}
+
+# The last line of a build.
+#     summary_text(new Counts { ran: 1, restored: 2, uptodate: 3, failed: 0, skipped: 0, wouldrun: 0 }, false) is "voke: 1 ran, 2 restored, 3 up to date"
+export fn summary_text(c: Counts, dry: bool) -> str {
+    if dry {
+        return format("voke: {} would run, {} up to date", c.wouldrun, c.uptodate);
+    }
+    let tail = format("{} ran, {} restored, {} up to date", c.ran, c.restored, c.uptodate);
+    if c.failed > 0 {
+        return format("voke: FAILED: {} failed, {} skipped, ", c.failed, c.skipped) + tail;
+    }
+    return "voke: " + tail;
+}
+
+fn texts(xs: list[str]) -> json.Json {
+    return json.Json.array(map(xs, fn(x) => json.Json.text(x)));
+}
+
+# The JSON line of an error: in the build file at FILE:LINE:COL, or with file, line and col null
+# when it has no place there.
+#     error_json("Vokefile", syntax.nowhere("usage", "unknown option -x")) is `{"v":1,"event":"error","kind":"usage","file":null,"line":null,"col":null,"message":"unknown option -x","suggestion":null}`
+export fn error_json(file: str, d: syntax.Diag) -> str {
+    let m = new map[str, json.Json];
+    set m["v"] = json.Json.integer(schema);
+    set m["event"] = json.Json.text("error");
+    set m["kind"] = json.Json.text(d.kind);
+    set m["file"] = json.Json.null;
+    set m["line"] = json.Json.null;
+    set m["col"] = json.Json.null;
+    if d.pos.line > 0 {
+        set m["file"] = json.Json.text(file);
+        set m["line"] = json.Json.integer(d.pos.line);
+        set m["col"] = json.Json.integer(d.pos.col);
+    }
+    set m["message"] = json.Json.text(d.text);
+    set m["suggestion"] = json.Json.null;
+    if d.suggestion != "" {
+        set m["suggestion"] = json.Json.text(d.suggestion);
+    }
+    return value_or(json.write_json(json.Json.object(m)), "");
+}
+
+# The JSON line of a step of `voke graph --json`: its rule and the rule's place, what it reads
+# (declared, and discovered by its last build), makes and runs, and the steps it depends on and that
+# depend on it.
+export fn node_json(
+    inst: eval.Inst,
+    discovered: list[str],
+    deps: list[str],
+    needed_by: list[str]
+) -> str {
+    let m = new map[str, json.Json];
+    set m["v"] = json.Json.integer(schema);
+    set m["event"] = json.Json.text("node");
+    set m["name"] = json.Json.text(inst.name);
+    set m["rule"] = json.Json.text(inst.rule);
+    set m["line"] = json.Json.integer(inst.rule_pos.line);
+    set m["col"] = json.Json.integer(inst.rule_pos.col);
+    set m["in"] = texts(inst.inputs);
+    set m["discovered"] = texts(discovered);
+    set m["out"] = texts(inst.outputs);
+    set m["run"] = texts(inst.run);
+    set m["env"] = texts(inst.env);
+    set m["depfile"] = json.Json.text(inst.depfile);
+    set m["pool"] = json.Json.text(inst.pool);
+    set m["sandbox"] = json.Json.boolean(inst.sandbox);
+    set m["deps"] = texts(deps);
+    set m["needed_by"] = texts(needed_by);
+    return value_or(json.write_json(json.Json.object(m)), "");
+}
+
+export fn summary_json(c: Counts, ms: int) -> str {
+    let m = new map[str, json.Json];
+    set m["v"] = json.Json.integer(schema);
+    set m["event"] = json.Json.text("summary");
+    set m["ran"] = json.Json.integer(c.ran);
+    set m["restored"] = json.Json.integer(c.restored);
+    set m["uptodate"] = json.Json.integer(c.uptodate);
+    set m["failed"] = json.Json.integer(c.failed);
+    set m["skipped"] = json.Json.integer(c.skipped);
+    set m["wouldrun"] = json.Json.integer(c.wouldrun);
+    set m["ms"] = json.Json.integer(ms);
+    return value_or(json.write_json(json.Json.object(m)), "");
+}
+
+# A step whose command is running, for the status line.
+export record Running {
+    name: str;
+    since_ms: int;
+}
+
+fn cut(s: str, width: int) -> str {
+    let cs = chars(s);
+    if len(cs) < width {
+        return s;
+    }
+    return join(slice(cs, 0, max(width - 2, 0)), "") + "…";
+}
+
+# The status line shown on a terminal while a build runs: the steps done of those needed, how many
+# commands run, and the one running longest; cut to fit a terminal of `width` columns.
+#     status_line(3, 10, [], 0, 80) is "[3/10]"
+#     status_line(3, 10, [new Running { name: "b", since_ms: 500 }, new Running { name: "a", since_ms: 100 }], 4300, 80) is "[3/10] 2 running · a 4.2s"
+#     status_line(3, 10, [new Running { name: "compile:src/x.c", since_ms: 0 }], 1000, 20) is "[3/10] 1 running ·…"
+export fn status_line(done: int, total: int, running: list[Running], now: int, width: int) -> str {
+    var line = format("[{}/{}]", done, total);
+    if len(running) > 0 {
+        let first = fold(running, running[0], fn(a, b) => pick_older(a, b));
+        let secs = float(now - first.since_ms) / 1000.0;
+        set line = line + format(" {} running · {} {:.1f}s", len(running), first.name, secs);
+    }
+    return cut(line, width);
+}
+
+fn pick_older(a: Running, b: Running) -> Running {
+    if b.since_ms < a.since_ms {
+        return b;
+    }
+    return a;
+}
+
+# A command's place in the profile.
+export record Span {
+    name: str;
+    start_us: int;
+    dur_us: int;
+    slot: int;
+}
+
+# The Chrome trace of the commands that ran.
+export fn profile(spans: list[Span]) -> str {
+    let events = map(spans, fn(s) => event(s));
+    let m = new map[str, json.Json];
+    set m["traceEvents"] = json.Json.array(events);
+    return value_or(json.write_json(json.Json.object(m)), "");
+}
+
+fn event(s: Span) -> json.Json {
+    let m = new map[str, json.Json];
+    set m["name"] = json.Json.text(s.name);
+    set m["ph"] = json.Json.text("X");
+    set m["ts"] = json.Json.integer(s.start_us);
+    set m["dur"] = json.Json.integer(s.dur_us);
+    set m["pid"] = json.Json.integer(1);
+    set m["tid"] = json.Json.integer(s.slot);
+    return json.Json.object(m);
+}
+
+fn quote(s: str) -> str {
+    return "\"" + text.replace(text.replace(s, "\\", "\\\\"), "\"", "\\\"") + "\"";
+}
+
+# The graph as Graphviz DOT: nodes, then edges, each group sorted.
+#     dot(["b", "a"], [["a", "b"]]) is "digraph voke {\n  \"a\";\n  \"b\";\n  \"a\" -> \"b\";\n}\n"
+export fn dot(nodes: list[str], edges: list[list[str]]) -> str {
+    let ns = map(nodes, fn(n) => "  " + quote(n) + ";");
+    sort(ns);
+    let es = map(edges, fn(e) => "  " + quote(e[0]) + " -> " + quote(e[1]) + ";");
+    sort(es);
+    var out = "digraph voke {\n";
+    for line in ns {
+        set out = out + line + "\n";
+    }
+    for line in es {
+        set out = out + line + "\n";
+    }
+    return out + "}\n";
+}
+
+test "a failed step's block names its exit status and its error" {
+    let o = new Outcome {
+        name: "t",
+        status: "failed",
+        reasons: ["no outputs"],
+        ms: 1,
+        code: 0,
+        stdout: "out",
+        stderr: "",
+        error: "output not written: x",
+        stdout_cut: 0,
+        stderr_cut: 0
+    };
+    expect_eq(
+        block(o, true),
+        "== t FAILED (exit 0)\n   because: no outputs\nout\nvoke: t: output not written: x\n"
+    );
+    expect_eq(
+        summary_text(
+            new Counts { ran: 1, restored: 0, uptodate: 2, failed: 1, skipped: 3, wouldrun: 0 },
+            false
+        ),
+        "voke: FAILED: 1 failed, 3 skipped, 1 ran, 0 restored, 2 up to date"
+    );
+}

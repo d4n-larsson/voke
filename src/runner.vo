@@ -1,0 +1,259 @@
+import depfile;
+import fingerprint;
+import paths;
+import std.bytes;
+import std.fs;
+import std.process;
+import std.text;
+import std.workers;
+import store;
+
+# A command to run, as the build sends it to a worker.
+export record Job {
+    index: int;
+    slot: int;
+    root: str;
+    argv: list[str];
+    vars: list[str];
+    outputs: list[str];
+    depfile: str;
+    sandbox: bool;
+    copy_in: list[str];
+    path_var: str;
+}
+
+# What running a job gave. error is "" when the step succeeded.
+export record JobResult {
+    index: int;
+    slot: int;
+    code: int;
+    stdout: str;
+    stderr: str;
+    error: str;
+    start_ms: int;
+    end_ms: int;
+    outs: list[fingerprint.OutHash];
+    deps: list[str];
+}
+
+fn text_of(b: bytes) -> str {
+    match bytes.to_text(b) {
+        case ok(s) {
+            return s;
+        }
+        case err(_) {
+            return "[" + str(len(b)) + " bytes of output that is not UTF-8]\n";
+        }
+    }
+}
+
+# The script that runs the command with exactly its arguments. sh exports PWD on its own, so it is
+# removed unless the rule asked for it.
+#     wrapper(["PATH=/bin"]) is "unset PWD; exec \"$@\""
+#     wrapper(["PWD=/x"]) is "exec \"$@\""
+fn wrapper(vars: list[str]) -> str {
+    if any(vars, fn(v) => text.starts_with(v, "PWD=")) {
+        return "exec \"$@\"";
+    }
+    return "unset PWD; exec \"$@\"";
+}
+
+fn sandbox_rel(job: Job) -> str {
+    return ".voke/sandbox/" + str(job.slot);
+}
+
+# Removes the sandbox directory and everything in it.
+fn clear_sandbox(job: Job) -> result[void] uses file.read, process("sh") {
+    let r = try store.sh("rm -rf -- \"$1\"", [sandbox_rel(job)], job.path_var, store.dir_arg(
+        job.root
+    ));
+    if r.code != 0 {
+        return err(r.stderr);
+    }
+    return ok();
+}
+
+# Prepares where the command runs: a fresh sandbox holding the declared inputs, or the project
+# without the old outputs. The directory to run in.
+fn prepare(job: Job) -> result[str] uses file.read, file.write, file.delete, process("sh") {
+    if job.sandbox {
+        let rel = sandbox_rel(job);
+        try clear_sandbox(job);
+        try fs.make_dir(job.root + rel);
+        for f in job.copy_in {
+            try store.copy_file(job.root + f, job.root + rel + "/" + f);
+        }
+        for o in job.outputs {
+            try fs.make_dir(job.root + rel + "/" + paths.dir(o));
+        }
+        return ok(job.root + rel + "/");
+    }
+    for o in job.outputs {
+        store.remove_file(job.root + o);
+        try fs.make_dir(job.root + paths.dir(o));
+    }
+    if job.depfile != "" {
+        store.remove_file(job.root + job.depfile);
+    }
+    return ok(store.dir_arg(job.root));
+}
+
+# In a sandbox: the files the command made that it did not declare, then the declared outputs
+# copied back into the project.
+fn collect_sandbox(job: Job) -> result[void] uses file.read, file.write, file.delete {
+    let rel = sandbox_rel(job);
+    let base = job.root + rel + "/";
+    let found = try fs.walk(job.root + rel);
+    for f in found {
+        let p = slice(f, len(base), len(f));
+        if not has_str(job.outputs, p) and not has_str(job.copy_in, p) {
+            return err("undeclared output: " + p);
+        }
+    }
+    for o in job.outputs {
+        if not store.is_file(base + o) {
+            return err("output not written: " + o);
+        }
+    }
+    for o in job.outputs {
+        try store.copy_file(base + o, job.root + o);
+    }
+    return ok();
+}
+
+fn has_str(xs: list[str], x: str) -> bool {
+    return any(xs, fn(y) => y == x);
+}
+
+# Hashes the outputs, keeps them in the cache, and reads the depfile.
+fn gather(job: Job, res: JobResult) -> result[void] uses file.read, file.write, file.delete {
+    for o in job.outputs {
+        let b = try map_err(fs.read_bytes(job.root + o), fn(e) => "output not written: " + o);
+        let h = fingerprint.sha_bytes(b);
+        try store.store_blob(job.root, h, b, "." + str(job.slot));
+        push(res.outs, new fingerprint.OutHash {
+            path: o,
+            hash: h,
+            exec: value_or(fs.executable(job.root + o), false)
+        });
+    }
+    if job.depfile != "" {
+        let src = try map_err(
+            read_file(job.root + job.depfile),
+            fn(e) => "depfile " + job.depfile + " cannot be read: " + e
+        );
+        set res.deps = depfile.parse(src);
+    }
+    return ok();
+}
+
+fn finish_run(job: Job, res: JobResult) -> result[void] uses file.read, file.write, file.delete {
+    if job.sandbox {
+        try collect_sandbox(job);
+    } else {
+        for o in job.outputs {
+            if not store.is_file(job.root + o) {
+                return err("output not written: " + o);
+            }
+        }
+    }
+    return gather(job, res);
+}
+
+fn command_argv(job: Job) -> list[str] {
+    let argv = ["-c", wrapper(job.vars), "sh"];
+    for a in job.argv {
+        push(argv, a);
+    }
+    return argv;
+}
+
+# Notes what the command gave; a non-zero exit is the step's error.
+fn took(res: JobResult, r: result[process.BytesOutput]) {
+    match r {
+        case ok(o) {
+            set res.code = o.code;
+            set res.stdout = text_of(o.stdout);
+            set res.stderr = text_of(o.stderr);
+            if o.code != 0 {
+                set res.error = "exit status " + str(o.code);
+            }
+        }
+        case err(e) {
+            set res.error = e;
+        }
+    }
+}
+
+# Runs a job's command and checks what it left.
+export fn run_job(job: Job) -> JobResult
+    uses file.read, file.write, file.delete, clock, process("sh") {
+    let res = new JobResult {
+        index: job.index,
+        slot: job.slot,
+        code: -1,
+        stdout: "",
+        stderr: "",
+        error: "",
+        start_ms: now_ms(),
+        end_ms: 0,
+        outs: [],
+        deps: []
+    };
+    match prepare(job) {
+        case ok(dir) {
+            set res.start_ms = now_ms();
+            let r = process.run_with_bytes(
+                "sh",
+                command_argv(job),
+                bytes.from_text(""),
+                job.vars,
+                dir
+            );
+            set res.end_ms = now_ms();
+            took(res, r);
+        }
+        case err(e) {
+            set res.error = "cannot prepare the command: " + e;
+        }
+    }
+    if res.error == "" {
+        match finish_run(job, res) {
+            case ok() {
+            }
+            case err(e) {
+                set res.error = e;
+            }
+        }
+    }
+    if job.sandbox {
+        match clear_sandbox(job) {
+            case ok() {
+            }
+            case err(_) {
+            }
+        }
+    }
+    return res;
+}
+
+# A worker: runs each job it is sent and sends back what it gave.
+export fn worker(link: workers.Link[Job, JobResult])
+    uses file.read, file.write, file.delete, clock, process("sh") {
+    while true {
+        match workers.next_message(link, workers.Wait.forever) {
+            case ok(job) {
+                match workers.emit(link, run_job(job)) {
+                    case ok() {
+                    }
+                    case err(_) {
+                        return;
+                    }
+                }
+            }
+            case err(_) {
+                return;
+            }
+        }
+    }
+}

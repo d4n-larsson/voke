@@ -1,0 +1,352 @@
+# vo effects record: update with `vo effects --update`
+build.vo:clear_status uses console
+build.vo:complete uses console, file.read, file.write, file.delete
+build.vo:decide_ready uses console, file.read, file.write, file.delete, env, process("sh")
+build.vo:dispatch uses file.read, file.write, file.delete, clock, env, process("sh")
+build.vo:dry_run uses console, file.read, env, process("sh")
+build.vo:emit uses console
+build.vo:finish_build uses console, file.write, file.delete, clock
+build.vo:finish_now uses console
+build.vo:free_slot uses file.read, file.write, file.delete, clock, process("sh")
+build.vo:handle uses console, file.read, file.write, file.delete, env, process("sh")
+build.vo:index_in pure
+build.vo:job_for uses file.read, env
+build.vo:lost pure
+build.vo:outcome pure
+build.vo:pool_index pure
+build.vo:ran_outcome pure
+build.vo:run uses console, file.read, file.write, file.delete, clock, env, process("sh")
+build.vo:show_status uses console, clock
+build.vo:shown pure
+build.vo:start_ready uses console, file.read, file.write, file.delete, clock, env, process("sh")
+build.vo:status_width uses console
+build.vo:wait_one uses console, file.read, file.write, file.delete, clock, process("sh")
+cli.vo:parse pure
+cli.vo:set_jobs pure
+cli.vo:test "options, targets and overrides" pure
+cli.vo:usage_of pure
+cli.vo:value_after pure
+cli.vo:word pure
+depfile.vo:add pure
+depfile.vo:backslashes pure
+depfile.vo:end_word pure
+depfile.vo:escape pure
+depfile.vo:parse pure
+depfile.vo:prop "a depfile parses back to the paths written into it" pure
+depfile.vo:prop "spaces, dollars and backslashes survive a depfile" pure
+depfile.vo:render pure
+depfile.vo:step pure
+depfile.vo:test "depfile continuations, several rules and tabs" pure
+eval.vo:add_instance pure
+eval.vo:as_list pure
+eval.vo:as_str pure
+eval.vo:blank pure
+eval.vo:call uses E
+eval.vo:check_paths pure
+eval.vo:eval_expr uses E
+eval.vo:eval_instance uses E
+eval.vo:eval_rule uses E
+eval.vo:evaluate uses E
+eval.vo:lists_concat pure
+eval.vo:loop_locals pure
+eval.vo:set_field pure
+fingerprint.vo:entry_of pure
+fingerprint.vo:env_reasons pure
+fingerprint.vo:field pure
+fingerprint.vo:fields pure
+fingerprint.vo:file_hashes pure
+fingerprint.vo:file_reasons pure
+fingerprint.vo:fingerprint pure
+fingerprint.vo:flip pure
+fingerprint.vo:output_reasons pure
+fingerprint.vo:prop "changing a byte of an input, the program or an env value changes the fingerprint" pure
+fingerprint.vo:reasons pure
+fingerprint.vo:rule_hash pure
+fingerprint.vo:sample pure
+fingerprint.vo:sha pure
+fingerprint.vo:sha_bytes pure
+fingerprint.vo:test "reasons follow the table order and exclusive ones stand alone" pure
+graph.vo:add_dep pure
+graph.vo:build uses E
+graph.vo:check_cycles pure
+graph.vo:depends_on pure
+graph.vo:find_cycle pure
+graph.vo:first_where uses E
+graph.vo:has_dep pure
+graph.vo:index pure
+graph.vo:link pure
+graph.vo:linked pure
+graph.vo:lists_index pure
+graph.vo:maker_of pure
+graph.vo:missing_input pure
+graph.vo:needed pure
+graph.vo:topo_order pure
+graph.vo:visit pure
+help.vo:page pure
+main.vo:absolute_root uses file.read, process("sh")
+main.vo:diag_text pure
+main.vo:edges pure
+main.vo:fail uses console
+main.vo:last uses console, file.read
+main.vo:main uses console, file.read("./"), file.write("./"), file.delete("./"), clock, env, process("sh")
+main.vo:node_lines pure
+main.vo:nodes pure
+main.vo:project_root pure
+main.vo:run_command uses console, file.read, file.write, file.delete, clock, env, process("sh")
+main.vo:status_of pure
+main.vo:test "exit status: the command line first, then the build file, then voke's own state" pure
+parse.vo:cur pure
+parse.vo:describe pure
+parse.vo:fail pure
+parse.vo:next pure
+parse.vo:parse pure
+parse.vo:parse_args pure
+parse.vo:parse_expr pure
+parse.vo:parse_item pure
+parse.vo:parse_pool pure
+parse.vo:parse_rule pure
+parse.vo:parse_term pure
+parse.vo:resume pure
+parse.vo:statement pure
+parse.vo:want pure
+parse.vo:want_name pure
+paths.vo:base pure
+paths.vo:dir pure
+paths.vo:glob_match pure
+paths.vo:glob_root pure
+paths.vo:is_state pure
+paths.vo:project_path pure
+paths.vo:seg_match pure
+paths.vo:segs_match pure
+paths.vo:stem pure
+paths.vo:valid pure
+project.vo:errors pure
+project.vo:first_error pure
+project.vo:from_source uses E
+project.vo:glob_disk uses file.read
+project.vo:join_rel pure
+project.vo:load uses file.read
+project.vo:on_disk pure
+project.vo:outputs_of pure
+project.vo:settled pure
+project.vo:stages uses E
+project.vo:starts pure
+project.vo:suggestions pure
+project.vo:test "checker: a bad path is at its field" pure
+project.vo:test "checker: a cycle is at the rule of a step in it, naming the instances" pure
+project.vo:test "checker: a name defined twice is at the second definition" pure
+project.vo:test "checker: a name used before it is defined, or not at all, is at the name" pure
+project.vo:test "checker: a syntax error is at the offending token" pure
+project.vo:test "checker: a value of the wrong type is at the expression" pure
+project.vo:test "checker: an input no rule makes and not on disk is at the in field" pure
+project.vo:test "checker: an unknown field, a field given twice and out without run are at the field" pure
+project.vo:test "checker: an unknown name, function or field suggests the closest one in scope" pure
+project.vo:test "checker: an unknown pool, outputs() rule or input suggests the closest one" pure
+project.vo:test "checker: every evaluation error, one per place, and then no graph errors" pure
+project.vo:test "checker: every name and type error, a let with an error never reported again" pure
+project.vo:test "checker: every output made twice and every missing input, and a cycle" pure
+project.vo:test "checker: every syntax error, each statement resuming at the next one in column 1" pure
+project.vo:test "checker: sandbox with depfile is at the depfile field, an undeclared pool at the pool field" pure
+project.vo:test "checker: two instances with the same output are at the second one's out" pure
+project.vo:test "evaluation: lists splice, stem, dir and base, and glob never gives an output" pure
+project.vo:walk_into uses file.read
+report.vo:block pure
+report.vo:continues pure
+report.vo:count pure
+report.vo:cut pure
+report.vo:dot pure
+report.vo:error_json pure
+report.vo:event pure
+report.vo:keep pure
+report.vo:no_counts pure
+report.vo:node_json pure
+report.vo:pick_older pure
+report.vo:profile pure
+report.vo:quote pure
+report.vo:reason_json pure
+report.vo:status_line pure
+report.vo:step_json pure
+report.vo:summary_json pure
+report.vo:summary_text pure
+report.vo:test "a failed step's block names its exit status and its error" pure
+report.vo:texts pure
+report.vo:with_newline pure
+runner.vo:clear_sandbox uses file.read, process("sh")
+runner.vo:collect_sandbox uses file.read, file.write, file.delete
+runner.vo:command_argv pure
+runner.vo:finish_run uses file.read, file.write, file.delete
+runner.vo:gather uses file.read, file.write, file.delete
+runner.vo:has_str pure
+runner.vo:prepare uses file.read, file.write, file.delete, process("sh")
+runner.vo:run_job uses file.read, file.write, file.delete, clock, process("sh")
+runner.vo:sandbox_rel pure
+runner.vo:text_of pure
+runner.vo:took pure
+runner.vo:worker uses file.read, file.write, file.delete, clock, process("sh")
+runner.vo:wrapper pure
+sched.vo:check_limits pure
+sched.vo:check_order pure
+sched.vo:count_in_pool pure
+sched.vo:enqueue pure
+sched.vo:finish pure
+sched.vo:has_room pure
+sched.vo:idle pure
+sched.vo:md pure
+sched.vo:new_sched pure
+sched.vo:outcome pure
+sched.vo:prop "the scheduler keeps order, -j and pools, and leaves no slot idle" pure
+sched.vo:random_sim pure
+sched.vo:simulate pure
+sched.vo:skip_dependents pure
+sched.vo:slot_idle_while_ready pure
+sched.vo:start_next pure
+sched.vo:stop pure
+sched.vo:take_ready pure
+sched.vo:test "a failed step skips what depends on it, not the rest" pure
+sched.vo:test "a pool of one runs its steps one at a time beside others" pure
+sched.vo:test "a step that is not needed never becomes ready" pure
+steps.vo:command_env uses env
+steps.vo:decide uses file.read, env, process("sh")
+steps.vo:discovered pure
+steps.vo:env_val uses env
+steps.vo:file_hashes uses file.read
+steps.vo:forget_outputs pure
+steps.vo:hash_of uses file.read
+steps.vo:last_discovered pure
+steps.vo:prev pure
+steps.vo:record_run uses file.read, file.write, file.delete
+steps.vo:record_success uses file.write, file.delete
+steps.vo:sandbox_files uses file.read
+steps.vo:text_of pure
+steps.vo:tool_of uses file.read, process("sh")
+steps.vo:try_restore uses file.read, file.write, file.delete
+store.vo:append uses file.write
+store.vo:blob_path pure
+store.vo:copy_file uses file.read, file.write, file.delete
+store.vo:dir_arg pure
+store.vo:entry_line pure
+store.vo:hash_file uses file.read
+store.vo:is_file uses file.read
+store.vo:load uses file.read, file.write, file.delete
+store.vo:load_stamps uses file.read
+store.vo:parse_entries pure
+store.vo:put_file uses file.write, file.delete
+store.vo:read_last uses file.read
+store.vo:read_manifest uses file.read
+store.vo:remove_file uses file.delete
+store.vo:restore uses file.read, file.write, file.delete
+store.vo:reusable pure
+store.vo:rewrite_log uses file.write, file.delete
+store.vo:save_last uses file.write, file.delete
+store.vo:save_stamps uses file.write, file.delete
+store.vo:sh uses file.read, process("sh")
+store.vo:stamped_hash uses file.read
+store.vo:store_blob uses file.read, file.write, file.delete
+store.vo:write_manifest uses file.write, file.delete
+store.vo:write_whole uses file.write, file.delete
+syntax.vo:advance pure
+syntax.vo:diag pure
+syntax.vo:distance pure
+syntax.vo:expr_pos pure
+syntax.vo:is_digit pure
+syntax.vo:is_letter pure
+syntax.vo:is_space pure
+syntax.vo:lex pure
+syntax.vo:lex_string pure
+syntax.vo:lex_word pure
+syntax.vo:nearest pure
+syntax.vo:nowhere pure
+syntax.vo:peek_char pure
+syntax.vo:same_place pure
+syntax.vo:skip_blank pure
+syntax.vo:suggest pure
+syntax.vo:tidy pure
+tests/decisions.vo:chain uses file.read, file.write, process("sh")
+tests/decisions.vo:test "cache: an input changed and changed back is restored, not run, with its executable bit" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "early cutoff: a step whose input is rebuilt with the same bytes stays up to date" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "output: --max-output keeps the head and tail of a command's output and says how much was cut" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "output: every JSON line voke writes has the schema version v 1" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "output: voke last gives the last build's JSON lines with output uncut, or exit 2 before one" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "outputs: an edited output and a deleted output are brought back" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "overrides: a changed value reruns the step as rule changed, a list or unknown name is refused" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "reasons: in --json each reason is an object with its kind and the path or name it is about" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "reasons: new, no outputs, input changed and input will be rebuilt through --json, -n and --explain" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "reasons: rule changed, env changed, tool changed, output missing and output modified" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "timestamps: a file is hashed again when its time or size changed, and not read while both stay" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "tool and env: a changed project tool and a changed, set and unset env value rerun the step" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:error_events pure
+tests/errors.vo:expect_error uses file.read, file.write, process("sh")
+tests/errors.vo:test "error: 2,000 instances missing an input at one place are checked in under 5 s" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a bad path in in, out or depfile is reported at the field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a cycle is reported at the rule of a step in it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a likely meant name is suggested, in the text and as the JSON suggestion" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a name defined twice is reported at the second definition" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a name used before it is defined is reported at the name" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a syntax error is reported at the offending token" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a value of the wrong type is reported at the expression" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: an input that no rule makes and is not on disk is reported at the in field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: an old build file named .voke is refused with exit 4 and told to be renamed" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: an undeclared pool is reported at the pool field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: an unknown field, a field given twice and out without run are reported at the field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: an unknown target and a usage error exit 2" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: every error in the file is reported, sorted by place, one line each" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: sandbox together with depfile is reported at the depfile field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: two instances with the same output are reported at the second one's out" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: with --json every error is a JSON line on stdout, with a kind and a place or null" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "help: voke help, --help and -h print the agents page, which src/help.vo holds unchanged" uses file.read, file.write("tmp/"), process("sh")
+tests/harness.vo:count_status pure
+tests/harness.vo:dir_of pure
+tests/harness.vo:events pure
+tests/harness.vo:executable uses file.read, process("sh")
+tests/harness.vo:exists uses file.read
+tests/harness.vo:field_text pure
+tests/harness.vo:fresh uses file.read, file.write, process("sh")
+tests/harness.vo:get uses file.read
+tests/harness.vo:number uses file.read
+tests/harness.vo:put uses file.write
+tests/harness.vo:quiet pure
+tests/harness.vo:reason_text pure
+tests/harness.vo:reasons pure
+tests/harness.vo:sh_in uses file.read, process("sh")
+tests/harness.vo:statuses pure
+tests/harness.vo:step_event pure
+tests/harness.vo:step_field pure
+tests/harness.vo:summary pure
+tests/harness.vo:voke uses file.read, process("sh")
+tests/harness.vo:voke_env uses file.read, process("sh")
+tests/harness.vo:voke_timed uses file.read, process("sh")
+tests/isolation.vo:test "discovered inputs: a changed header reruns the step, a path outside the project is ignored" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/isolation.vo:test "discovered inputs: a generated file the step does not depend on fails it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/isolation.vo:test "sandbox: declared outputs come back, reading an undeclared file or leaving one fails, only env names are set" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:count_files uses file.read
+tests/parallel.vo:max_count uses file.read
+tests/parallel.vo:none_started_after uses file.read
+tests/parallel.vo:probe_project uses file.read, file.write, process("sh")
+tests/parallel.vo:test "-j: at most N commands run at once, and N do" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:test "a slow step does not hold back a chain of fast ones beside it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:test "failure: with -k independent steps run and dependents are skipped" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:test "failure: without -k nothing new starts after a step fails; exit 1 and the summary say so" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:test "output blocks: two commands printing line by line never interleave" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:test "pools: at most the pool's size of its commands run at once, and that many do" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/recovery.vo:event_int pure
+tests/recovery.vo:kill_project uses file.read, file.write, process("sh")
+tests/recovery.vo:load_names pure
+tests/recovery.vo:node_list pure
+tests/recovery.vo:same_outputs uses file.read
+tests/recovery.vo:test "graph: voke graph --json gives a line per step with what it reads, makes and runs" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/recovery.vo:test "graph: voke graph prints the targets' steps and edges as sorted DOT" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/recovery.vo:test "kill -9 in the middle of a build: the next build ends as a build from scratch" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/recovery.vo:test "load: 2,000 copy steps and a join build from scratch with -j 8" uses console, file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/recovery.vo:test "load: built again with nothing changed in under 5 s" uses console, file.read("tmp/"), process("sh")
+tests/recovery.vo:test "load: built again with one source changed runs exactly two commands" uses console, file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/recovery.vo:test "profile: --profile writes one complete event per command, in slots that never overlap" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+typecheck.vo:call_type pure
+typecheck.vo:check pure
+typecheck.vo:check_item pure
+typecheck.vo:check_let pure
+typecheck.vo:check_rule pure
+typecheck.vo:expr_type pure
+typecheck.vo:field_type pure
+typecheck.vo:keep pure
+typecheck.vo:lookup pure
+typecheck.vo:type_err pure

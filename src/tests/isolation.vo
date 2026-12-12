@@ -1,0 +1,61 @@
+import std.text;
+import tests.harness;
+
+const disc_file = "rule c {\n    in = [\"main.src\"]\n    out = [\"main.out\"]\n    depfile = \"main.d\"\n    run = [\"sh\", \"-c\", \"cat main.src inc/h.h > main.out; printf 'main.out: main.src inc/h.h ../outside.h /usr/include/stdio.h\\\\n' > main.d\"]\n}\nrule all {\n    in = [\"main.out\"]\n}\n";
+
+test "discovered inputs: a changed header reruns the step, a path outside the project is ignored"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("disc", [["Vokefile", disc_file], ["main.src", "main\n"], ["inc/h.h", "h1\n"]]);
+    harness.put("disc", "../outside.h", "o1\n");
+    expect_eq(harness.voke("disc", "build").code, 0);
+    expect_eq(harness.statuses(harness.voke("disc", "build --json").stdout)["c"], "uptodate");
+    harness.put("disc", "inc/h.h", "h2\n");
+    let changed = harness.voke("disc", "build --json");
+    expect_eq(harness.reasons(changed.stdout, "c"), ["input changed: inc/h.h"]);
+    expect_eq(harness.get("disc", "main.out"), "main\nh2\n");
+    harness.put("disc", "../outside.h", "o2\n");
+    expect_eq(harness.statuses(harness.voke("disc", "build --json").stdout)["c"], "uptodate");
+    let g = harness.voke("disc", "graph");
+    expect(not text.contains(g.stdout, "outside"));
+}
+
+test "discovered inputs: a generated file the step does not depend on fails it"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule gen {\n    out = [\"gen.h\"]\n    run = [\"sh\", \"-c\", \"printf g > gen.h\"]\n}\nrule c {\n    in = [\"c.src\"]\n    out = [\"c.out\"]\n    depfile = \"c.d\"\n    run = [\"sh\", \"-c\", \"cat c.src > c.out; printf 'c.out: c.src gen.h\\\\n' > c.d\"]\n}\nrule all {\n    in = [\"gen.h\", \"c.out\"]\n}\n";
+    harness.fresh("disc_gen", [["Vokefile", src], ["c.src", "c\n"]]);
+    let out = harness.voke("disc_gen", "build -j 1 --json");
+    expect_eq(out.code, 1);
+    expect_eq(harness.statuses(out.stdout)["c"], "failed");
+    expect_eq(
+        harness.step_field(out.stdout, "c", "error"),
+        "undeclared dependency on generated file gen.h (made by gen)"
+    );
+}
+
+const sandbox_file = "rule ok {\n    in = [\"in.txt\"]\n    out = [\"out/ok.txt\"]\n    run = [\"sh\", \"-c\", \"cat in.txt > out/ok.txt\"]\n    env = [\"PATH\"]\n    sandbox = true\n}\nrule peek {\n    in = [\"in.txt\"]\n    out = [\"peek.txt\"]\n    run = [\"sh\", \"-c\", \"cat secret.txt > peek.txt\"]\n    env = [\"PATH\"]\n    sandbox = true\n}\nrule litter {\n    out = [\"l.txt\"]\n    run = [\"sh\", \"-c\", \"printf a > l.txt; printf b > extra.txt\"]\n    sandbox = true\n}\nrule vars {\n    run = [\"cat\", \"/proc/self/environ\"]\n    env = [\"FOO\"]\n    sandbox = true\n}\n";
+
+test "sandbox: declared outputs come back, reading an undeclared file or leaving one fails, only env names are set"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("sandbox", [
+        ["Vokefile", sandbox_file],
+        ["in.txt", "data\n"],
+        ["secret.txt", "secret\n"]
+    ]);
+    let out = harness.voke_env(
+        "sandbox",
+        ["HOME=/home/x", "FOO=foo", "BAR=bar"],
+        "build -k --json ok peek litter vars"
+    );
+    expect_eq(out.code, 1);
+    let st = harness.statuses(out.stdout);
+    expect_eq(st["ok"], "ran");
+    expect_eq(harness.get("sandbox", "out/ok.txt"), "data\n");
+    expect_eq(st["peek"], "failed");
+    expect(not harness.exists("sandbox", "peek.txt"));
+    expect_eq(st["litter"], "failed");
+    expect_eq(harness.step_field(out.stdout, "litter", "error"), "undeclared output: extra.txt");
+    expect(not harness.exists("sandbox", "extra.txt"));
+    expect_eq(st["vars"], "ran");
+    expect_eq(harness.step_field(out.stdout, "vars", "stdout"), "FOO=foo\u{0}");
+    expect(not harness.exists("sandbox", ".voke/sandbox/1"));
+}

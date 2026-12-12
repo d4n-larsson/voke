@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" role="img" aria-label="voke">
+  <line x1="5.5" y1="6" x2="16" y2="25.5" stroke="#81A1C1" stroke-width="3" stroke-linecap="round"/>
+  <line x1="26.5" y1="6" x2="16" y2="25.5" stroke="#81A1C1" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="5.5" cy="6" r="3.4" fill="#88C0D0"/>
+  <circle cx="26.5" cy="6" r="3.4" fill="#88C0D0"/>
+  <circle cx="16" cy="25.5" r="3.8" fill="#A3BE8C"/>
+</svg>

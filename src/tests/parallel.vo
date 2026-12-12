@@ -1,0 +1,116 @@
+import std.fs;
+import std.text;
+import tests.harness;
+
+# Each command marks itself running (mkdir is atomic), waits, counts the running ones that have
+# not marked themselves done, writes the count, waits again and marks itself done.
+const probe = "mkdir run/$1; sleep 0.3; set -- run/*; r=$#; set -- done/*; d=$#; printf '%s' $((r - d)) > counts/$0; sleep 0.3; mkdir done/$0";
+
+fn probe_project(name: str, pool_line: str, pool_field: str)
+    uses file.read, file.write, process("sh") {
+    let src = pool_line + "rule p for n in [\"1\", \"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\"] {\n    run = [\"sh\", \"-c\", \"" + text.replace(probe, "$1", "$0") + "\", n]\n" + pool_field + "}\n";
+    harness.fresh(name, [["Vokefile", src]]);
+    let _ = harness.sh_in(name, [], "mkdir -p run/0 done/0 counts");
+}
+
+fn max_count(name: str) -> int uses file.read {
+    var best = 0;
+    for e in value_or(fs.list_dir("tmp/" + name + "/counts"), []) {
+        set best = max(best, harness.number(name, "counts/" + e.name));
+    }
+    return best;
+}
+
+fn count_files(name: str) -> int uses file.read {
+    return len(value_or(fs.list_dir("tmp/" + name + "/counts"), []));
+}
+
+test "-j: at most N commands run at once, and N do"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    probe_project("jobs", "", "");
+    expect_eq(harness.voke("jobs", "build -j 3 p").code, 0);
+    expect_eq(count_files("jobs"), 9);
+    expect_eq(max_count("jobs"), 3);
+}
+
+test "pools: at most the pool's size of its commands run at once, and that many do"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    probe_project("pools", "pool two = 2\n", "    pool = \"two\"\n");
+    expect_eq(harness.voke("pools", "build -j 8 p").code, 0);
+    expect_eq(count_files("pools"), 9);
+    expect_eq(max_count("pools"), 2);
+}
+
+const slow_file = "rule slow {\n    out = [\"slow.end\"]\n    run = [\"sh\", \"-c\", \"sleep 2; date +%s%N > slow.end\"]\n}\nrule c1 {\n    out = [\"c1\"]\n    run = [\"sh\", \"-c\", \"sleep 0.1; printf 1 > c1\"]\n}\nrule c2 {\n    in = [\"c1\"]\n    out = [\"c2\"]\n    run = [\"sh\", \"-c\", \"sleep 0.1; cat c1 > c2\"]\n}\nrule c3 {\n    in = [\"c2\"]\n    out = [\"c3\"]\n    run = [\"sh\", \"-c\", \"sleep 0.1; cat c2 > c3\"]\n}\nrule c4 {\n    in = [\"c3\"]\n    out = [\"chain.end\"]\n    run = [\"sh\", \"-c\", \"sleep 0.1; date +%s%N > chain.end\"]\n}\nrule all {\n    in = [\"slow.end\", \"chain.end\"]\n}\n";
+
+test "a slow step does not hold back a chain of fast ones beside it"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("slow", [["Vokefile", slow_file]]);
+    expect_eq(harness.voke("slow", "build -j 2").code, 0);
+    let chain_end = harness.number("slow", "chain.end");
+    let slow_end = harness.number("slow", "slow.end");
+    expect(chain_end > 0 and slow_end > 0);
+    expect(chain_end < slow_end);
+}
+
+const talk = "for i in 1 2 3 4; do printf '%s%s\\\\n' $0 $i; sleep 0.1; printf 'err%s\\\\n' $0 >&2; done";
+
+test "output blocks: two commands printing line by line never interleave"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule talk for who in [\"A\", \"B\"] {\n    run = [\"sh\", \"-c\", \"" + talk + "\", who]\n}\n";
+    harness.fresh("blocks", [["Vokefile", src]]);
+    let out = harness.voke("blocks", "build -j 2 talk");
+    expect_eq(out.code, 0);
+    let a = "== talk:A\nA1\nA2\nA3\nA4\nerrA\nerrA\nerrA\nerrA\n";
+    let b = "== talk:B\nB1\nB2\nB3\nB4\nerrB\nerrB\nerrB\nerrB\n";
+    let tail = "voke: 2 ran, 0 restored, 0 up to date\n";
+    expect(out.stdout == a + b + tail or out.stdout == b + a + tail);
+}
+
+const fail_file = "rule bad {\n    out = [\"bad.out\"]\n    run = [\"sh\", \"-c\", \"date +%s%N > bad.end; sleep 0.2; exit 3\"]\n}\nrule after {\n    in = [\"bad.out\"]\n    out = [\"after.out\"]\n    run = [\"sh\", \"-c\", \"printf a > after.out\"]\n}\nrule x for n in [\"1\", \"2\", \"3\"] {\n    out = [\"x\" + n]\n    run = [\"sh\", \"-c\", \"date +%s%N > start\" + n + \"; sleep 0.3; printf x > x\" + n]\n}\nrule all {\n    in = [\"after.out\"] + outputs(\"x\")\n}\n";
+
+# Whether no x step started after bad failed (bad exits 0.2 s after writing bad.end), and one
+# was held back.
+fn none_started_after(name: str, end: int) -> bool uses file.read {
+    var started = 0;
+    for n in ["1", "2", "3"] {
+        let s = harness.number(name, "start" + n);
+        if s > end + 150000000 {
+            return false;
+        }
+        if s > 0 {
+            set started = started + 1;
+        }
+    }
+    return started < 3;
+}
+
+test "failure: without -k nothing new starts after a step fails; exit 1 and the summary say so"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("fail", [["Vokefile", fail_file]]);
+    let out = harness.voke("fail", "build -j 2");
+    expect_eq(out.code, 1);
+    expect(none_started_after("fail", harness.number("fail", "bad.end")));
+    expect(text.contains(out.stdout, "== bad FAILED (exit 3)\n"));
+    expect(text.contains(out.stdout, "voke: FAILED: 1 failed, "));
+    expect(not harness.exists("fail", "after.out"));
+}
+
+test "failure: with -k independent steps run and dependents are skipped"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("fail_k", [["Vokefile", fail_file]]);
+    let out = harness.voke("fail_k", "build -k -j 2 --json");
+    expect_eq(out.code, 1);
+    let st = harness.statuses(out.stdout);
+    expect_eq(st["bad"], "failed");
+    expect_eq(harness.step_field(out.stdout, "bad", "error"), "exit status 3");
+    expect_eq(st["after"], "skipped");
+    expect_eq(st["all"], "skipped");
+    expect_eq(harness.count_status(out.stdout, "ran"), 3);
+    expect_eq(harness.summary(out.stdout, "skipped"), 2);
+    let text_out = harness.voke("fail_k", "build -k");
+    expect(text.ends_with(
+        text_out.stdout,
+        "voke: FAILED: 1 failed, 2 skipped, 0 ran, 0 restored, 3 up to date\n"
+    ));
+}

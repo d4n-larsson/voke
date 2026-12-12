@@ -1,0 +1,197 @@
+import std.fs;
+import std.json;
+import std.process;
+import std.text;
+
+# Helpers for the acceptance tests: each test writes a fresh project under tmp/, runs the built
+# ./voke in it through sh, and reads back what it printed and left.
+const path_var = "PATH=/usr/local/bin:/usr/bin:/bin";
+
+fn dir_of(p: str) -> str {
+    let i = text.rfind(p, "/");
+    if i < 0 {
+        return "";
+    }
+    return slice(p, 0, i);
+}
+
+fn quiet(r: result[process.Output]) -> process.Output {
+    match r {
+        case ok(o) {
+            return o;
+        }
+        case err(e) {
+            return new process.Output { code: -1, stdout: "", stderr: e };
+        }
+    }
+}
+
+# Runs a shell script in tmp/NAME with only PATH and vars set.
+export fn sh_in(name: str, vars: list[str], script: str) -> process.Output
+    uses file.read, process("sh") {
+    let all_vars = [path_var];
+    for v in vars {
+        push(all_vars, v);
+    }
+    return quiet(process.run_with("sh", ["-c", script], "", all_vars, "tmp/" + name + "/"));
+}
+
+# Runs `voke ARGS` in tmp/NAME (ARGS as the shell splits them).
+export fn voke(name: str, arguments: str) -> process.Output uses file.read, process("sh") {
+    return sh_in(name, [], "exec ../../voke " + arguments);
+}
+
+# Runs `voke ARGS` in tmp/NAME with more environment variables.
+export fn voke_env(name: str, vars: list[str], arguments: str) -> process.Output
+    uses file.read, process("sh") {
+    return sh_in(name, vars, "exec ../../voke " + arguments);
+}
+
+# Runs `voke ARGS` in tmp/NAME, timing it by the wall clock (vo test's own clock is simulated);
+# the milliseconds go to tmp/NAME/elapsed.ms.
+export fn voke_timed(name: str, arguments: str) -> process.Output uses file.read, process("sh") {
+    let script = "s=$(date +%s%N); ../../voke " + arguments + "; c=$?; e=$(date +%s%N); printf %s $(((e - s) / 1000000)) > elapsed.ms; exit $c";
+    return sh_in(name, [], script);
+}
+
+# Writes a file of tmp/NAME, making its directories.
+export fn put(name: str, path: str, content: str) uses file.write {
+    let full = "tmp/" + name + "/" + path;
+    match fs.make_dir(dir_of(full)) {
+        case ok() {
+        }
+        case err(_) {
+        }
+    }
+    match write_file(full, content) {
+        case ok() {
+        }
+        case err(_) {
+        }
+    }
+}
+
+# A fresh project tmp/NAME holding the files given as [path, content] pairs.
+export fn fresh(name: str, files: list[list[str]]) uses file.read, file.write, process("sh") {
+    let _ = quiet(process.run_with(
+        "sh",
+        ["-c", "rm -rf -- \"$1\" && mkdir -p -- \"$1\"", "sh", name],
+        "",
+        [path_var],
+        "tmp/"
+    ));
+    for f in files {
+        put(name, f[0], f[1]);
+    }
+}
+
+# The content of a file of tmp/NAME, or "<missing>".
+export fn get(name: str, path: str) -> str uses file.read {
+    return value_or(read_file("tmp/" + name + "/" + path), "<missing>");
+}
+
+# Whether a file of tmp/NAME is there.
+export fn exists(name: str, path: str) -> bool uses file.read {
+    match fs.info("tmp/" + name + "/" + path) {
+        case ok(i) {
+            return i != fs.Info.missing;
+        }
+        case err(_) {
+            return false;
+        }
+    }
+}
+
+# The JSON objects of voke's --json output, one per line.
+export fn events(out: str) -> list[json.Json] {
+    let evs = new list[json.Json];
+    for line in text.lines(out) {
+        match json.parse_json(line) {
+            case ok(j) {
+                push(evs, j);
+            }
+            case err(_) {
+                push(evs, json.Json.text("not json: " + line));
+            }
+        }
+    }
+    return evs;
+}
+
+fn field_text(j: json.Json, key: str) -> str {
+    return value_or(json.text_field(j, key), "");
+}
+
+# Each step's status, by name, from --json output.
+export fn statuses(out: str) -> map[str, str] {
+    let m = new map[str, str];
+    for e in events(out) {
+        if field_text(e, "event") == "step" {
+            set m[field_text(e, "name")] = field_text(e, "status");
+        }
+    }
+    return m;
+}
+
+fn step_event(out: str, name: str) -> json.Json {
+    for e in events(out) {
+        if field_text(e, "event") == "step" and field_text(e, "name") == name {
+            return e;
+        }
+    }
+    return json.Json.null;
+}
+
+# A step's reasons from --json output, written as text: KIND, or KIND: PATH, or KIND: NAME.
+export fn reasons(out: str, name: str) -> list[str] {
+    let arr = value_or(
+        json.as_array(value_or(json.member(step_event(out, name), "reasons"), json.Json.null)),
+        []
+    );
+    return map(arr, fn(r) => reason_text(r));
+}
+
+fn reason_text(r: json.Json) -> str {
+    let kind = field_text(r, "kind");
+    let about = field_text(r, "path") + field_text(r, "name");
+    if about == "" {
+        return kind;
+    }
+    return kind + ": " + about;
+}
+
+# A text field of a step's JSON line ("" when absent).
+export fn step_field(out: str, name: str, key: str) -> str {
+    return field_text(step_event(out, name), key);
+}
+
+# A number of the summary line.
+export fn summary(out: str, key: str) -> int {
+    for e in events(out) {
+        if field_text(e, "event") == "summary" {
+            return value_or(json.int_field(e, key), -1);
+        }
+    }
+    return -1;
+}
+
+# How many steps of --json output have this status.
+export fn count_status(out: str, status: str) -> int {
+    var n = 0;
+    for _, s in statuses(out) {
+        if s == status {
+            set n = n + 1;
+        }
+    }
+    return n;
+}
+
+# Whether the file is executable, as `test -x` says.
+export fn executable(name: str, path: str) -> bool uses file.read, process("sh") {
+    return sh_in(name, [], "test -x '" + path + "'").code == 0;
+}
+
+# An integer from a file (a `date +%s%N` stamp, a count), or -1.
+export fn number(name: str, path: str) -> int uses file.read {
+    return value_or(parse_int(trim(get(name, path))), -1);
+}

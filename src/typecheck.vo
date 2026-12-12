@@ -1,0 +1,263 @@
+import syntax;
+
+# Static checks of a parsed build file: names defined before use and once, the types of every
+# expression and field, and the fields themselves. Types are "str", "bool" and "list", and "any"
+# for a name whose definition has an error, so that its uses report nothing more.
+record Scope {
+    names: map[str, str];
+    outer: map[str, str];
+}
+
+fn lookup(sc: Scope, name: str) -> str {
+    if has(sc.names, name) {
+        return sc.names[name];
+    }
+    return get_or(sc.outer, name, "");
+}
+
+fn type_err(pos: syntax.Pos, what: str) -> syntax.Diag {
+    return syntax.diag(pos, "type", "type error: " + what);
+}
+
+fn call_type(
+    sc: Scope,
+    name: str,
+    call_args: list[syntax.Expr],
+    pos: syntax.Pos
+) -> result[str, syntax.Diag] {
+    let known = name == "glob" or name == "outputs" or name == "stem" or name == "dir" or name == "base";
+    if not known {
+        let d = syntax.diag(pos, "undefined", "undefined: " + name);
+        return err(syntax.suggest(d, name, ["glob", "outputs", "stem", "dir", "base"]));
+    }
+    if len(call_args) != 1 {
+        return err(type_err(
+            pos,
+            name + " takes one string, given " + str(len(call_args)) + " arguments"
+        ));
+    }
+    let t = try expr_type(sc, call_args[0]);
+    if t != "str" and t != "any" {
+        return err(type_err(syntax.expr_pos(call_args[0]), name + " takes a string, not a " + t));
+    }
+    if name == "glob" or name == "outputs" {
+        return ok("list");
+    }
+    return ok("str");
+}
+
+# The type of an expression, or the first error in it.
+fn expr_type(sc: Scope, e: syntax.Expr) -> result[str, syntax.Diag] {
+    match e {
+        case lit_str(_) {
+            return ok("str");
+        }
+        case lit_bool(_) {
+            return ok("bool");
+        }
+        case list_lit(x) {
+            for item in x.items {
+                let t = try expr_type(sc, item);
+                if t == "bool" {
+                    return err(type_err(syntax.expr_pos(item), "a list holds strings, not a bool"));
+                }
+            }
+            return ok("list");
+        }
+        case name_ref(x) {
+            let t = lookup(sc, x.name);
+            if t == "" {
+                let d = syntax.diag(x.pos, "undefined", "undefined: " + x.name);
+                let names = keys(sc.names);
+                for k in keys(sc.outer) {
+                    push(names, k);
+                }
+                return err(syntax.suggest(d, x.name, names));
+            }
+            return ok(t);
+        }
+        case call(x) {
+            return call_type(sc, x.name, x.args, x.pos);
+        }
+        case plus(x) {
+            let a = try expr_type(sc, x.left);
+            let b = try expr_type(sc, x.right);
+            if a == "any" or b == "any" {
+                return ok("any");
+            }
+            if a != b or a == "bool" {
+                return err(type_err(
+                    x.pos,
+                    "`+` joins two strings or two lists, not a " + a + " and a " + b
+                ));
+            }
+            return ok(a);
+        }
+    }
+}
+
+fn field_type(name: str) -> str {
+    match name {
+        case "in", "out", "run", "env" {
+            return "list";
+        }
+        case "depfile", "pool" {
+            return "str";
+        }
+        case "sandbox" {
+            return "bool";
+        }
+        else {
+            return "";
+        }
+    }
+}
+
+fn check_rule(globals: map[str, str], r: syntax.Rule, errs: list[syntax.Diag]) {
+    let sc = new Scope { names: new map[str, str], outer: globals };
+    for e in r.loop_expr {
+        match expr_type(new Scope { names: new map[str, str], outer: globals }, e) {
+            case ok(t) {
+                if t != "list" and t != "any" {
+                    push(errs, type_err(syntax.expr_pos(e), "`for` takes a list, not a " + t));
+                }
+            }
+            case err(d) {
+                push(errs, d);
+            }
+        }
+        set sc.names[r.loop_var] = "str";
+    }
+    let fields = new map[str, syntax.Pos];
+    for it in r.items {
+        match check_item(sc, fields, it) {
+            case ok() {
+            }
+            case err(d) {
+                push(errs, d);
+            }
+        }
+    }
+    if has(fields, "out") and not has(fields, "run") {
+        push(errs, syntax.diag(fields["out"], "field", "field `out` needs `run`"));
+    }
+}
+
+# Checks a `let` or a field of a rule; a `let` with an error is still defined, as "any".
+fn check_item(
+    sc: Scope,
+    fields: map[str, syntax.Pos],
+    it: syntax.Item
+) -> result[void, syntax.Diag] {
+    if it.is_let {
+        if has(sc.names, it.name) {
+            return err(syntax.diag(it.pos, "duplicate", "already defined: " + it.name));
+        }
+        match expr_type(sc, it.value) {
+            case ok(t) {
+                set sc.names[it.name] = t;
+                return ok();
+            }
+            case err(d) {
+                set sc.names[it.name] = "any";
+                return err(d);
+            }
+        }
+    }
+    let want = field_type(it.name);
+    if want == "" {
+        let d = syntax.diag(it.pos, "field", "unknown field `" + it.name + "`");
+        let known = ["in", "out", "run", "env", "depfile", "pool", "sandbox"];
+        return err(syntax.suggest(d, it.name, known));
+    }
+    if has(fields, it.name) {
+        return err(syntax.diag(it.pos, "field", "field `" + it.name + "` given twice"));
+    }
+    set fields[it.name] = it.pos;
+    let t = try expr_type(sc, it.value);
+    if t != want and t != "any" {
+        return err(type_err(
+            syntax.expr_pos(it.value),
+            "`" + it.name + "` takes a " + want + ", not a " + t
+        ));
+    }
+    return ok();
+}
+
+fn check_let(
+    globals: map[str, str],
+    it: syntax.Item,
+    overrides: map[str, str]
+) -> result[void, syntax.Diag] {
+    if has(globals, it.name) {
+        return err(syntax.diag(it.pos, "duplicate", "already defined: " + it.name));
+    }
+    match expr_type(new Scope { names: new map[str, str], outer: globals }, it.value) {
+        case ok(t) {
+            set globals[it.name] = t;
+            if has(overrides, it.name) and t != "str" and t != "any" {
+                return err(syntax.nowhere("override", "cannot override " + it.name));
+            }
+            return ok();
+        }
+        case err(d) {
+            set globals[it.name] = "any";
+            return err(d);
+        }
+    }
+}
+
+fn keep(r: result[void, syntax.Diag], errs: list[syntax.Diag]) {
+    match r {
+        case ok() {
+        }
+        case err(d) {
+            push(errs, d);
+        }
+    }
+}
+
+# Every static error of the file; overrides must name string `let`s.
+export fn check(
+    stmts: list[syntax.Stmt],
+    overrides: map[str, str]
+) -> result[void, list[syntax.Diag]] {
+    let globals = new map[str, str];
+    let rules = new map[str, bool];
+    let pools = new map[str, bool];
+    let errs = new list[syntax.Diag];
+    for s in stmts {
+        match s {
+            case let_s(it) {
+                keep(check_let(globals, it, overrides), errs);
+            }
+            case pool_s(p) {
+                if has(pools, p.name) {
+                    push(errs, syntax.diag(p.pos, "duplicate", "already defined: " + p.name));
+                }
+                set pools[p.name] = true;
+            }
+            case rule_s(r) {
+                if has(rules, r.name) {
+                    push(errs, syntax.diag(r.pos, "duplicate", "already defined: " + r.name));
+                }
+                set rules[r.name] = true;
+                check_rule(globals, r, errs);
+            }
+        }
+    }
+    for name, _ in overrides {
+        if not has(globals, name) {
+            let strs = filter(keys(globals), fn(g) => globals[g] == "str");
+            push(errs, syntax.suggest(
+                syntax.nowhere("override", "cannot override " + name),
+                name,
+                strs
+            ));
+        }
+    }
+    if len(errs) > 0 {
+        return err(errs);
+    }
+    return ok();
+}

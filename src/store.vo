@@ -1,0 +1,316 @@
+import fingerprint;
+import paths;
+import std.bytes;
+import std.fs;
+import std.json;
+import std.option;
+import std.process;
+import std.text;
+
+# voke's state under .voke/: `log`, one JSON line per success (the last one of a step wins),
+# appended after the step's outputs are in the cache; `cache/FP`, the outputs a fingerprint
+# gave; `blobs/HASH`, file contents. Files are written under a temporary name and renamed, so a
+# kill leaves either the whole file or none.
+const log_name = ".voke/log";
+const tmp_log_name = ".voke/log.tmp";
+const last_name = ".voke/last";
+
+# Deletes a file if it is there.
+export fn remove_file(path: str) uses file.delete {
+    match fs.delete(path) {
+        case ok() {
+        }
+        case err(_) {
+        }
+    }
+}
+
+# The SHA-256 of a file's bytes, or "" when it cannot be read.
+export fn hash_file(path: str) -> str uses file.read {
+    match fs.read_bytes(path) {
+        case ok(b) {
+            return fingerprint.sha_bytes(b);
+        }
+        case err(_) {
+            return "";
+        }
+    }
+}
+
+# Whether there is a file at path.
+export fn is_file(path: str) -> bool uses file.read {
+    match fs.info(path) {
+        case ok(i) {
+            return i != fs.Info.missing and i != fs.Info.directory;
+        }
+        case err(_) {
+            return false;
+        }
+    }
+}
+
+# Runs a shell script with arguments, in dir, with only PATH set.
+export fn sh(script: str, arguments: list[str], path_var: str, dir: str) -> result[process.Output]
+    uses file.read, process("sh") {
+    let argv = ["-c", script, "sh"];
+    for a in arguments {
+        push(argv, a);
+    }
+    return process.run_with("sh", argv, "", ["PATH=" + path_var], dir);
+}
+
+fn parse_entries(src: str) -> map[str, fingerprint.Entry] {
+    let out = new map[str, fingerprint.Entry];
+    for line in split(src, "\n") {
+        match json.parse_json(line) {
+            case ok(j) {
+                let r: result[fingerprint.Entry] = json.from_json(j);
+                match r {
+                    case ok(entry) {
+                        remove(out, entry.name);
+                        set out[entry.name] = entry;
+                    }
+                    case err(_) {
+                    }
+                }
+            }
+            case err(_) {
+            }
+        }
+    }
+    return out;
+}
+
+fn entry_line(e: fingerprint.Entry) -> str {
+    return value_or(json.write_json(json.to_json(e)), "") + "\n";
+}
+
+fn rewrite_log(root: str, entries: map[str, fingerprint.Entry]) -> result[void]
+    uses file.write, file.delete {
+    let all_lines = new list[str];
+    for _, e in entries {
+        push(all_lines, entry_line(e));
+    }
+    try fs.write_bytes(root + tmp_log_name, bytes.from_text(join(all_lines, "")));
+    remove_file(root + log_name);
+    return fs.rename(root + tmp_log_name, root + log_name);
+}
+
+# The last success of each step, by instance name. A log cut short by a kill, or grown long, is
+# rewritten.
+export fn load(root: str, writable: bool) -> result[map[str, fingerprint.Entry]]
+    uses file.read, file.write, file.delete {
+    if writable {
+        try fs.make_dir(root + ".voke/cache");
+        try fs.make_dir(root + ".voke/blobs");
+    }
+    if writable and not is_file(root + log_name) and is_file(root + tmp_log_name) {
+        try fs.rename(root + tmp_log_name, root + log_name);
+    }
+    if not is_file(root + log_name) {
+        return ok(new map[str, fingerprint.Entry]);
+    }
+    let src = try read_file(root + log_name);
+    let entries = parse_entries(src);
+    let lines = len(split(src, "\n"));
+    if writable and ((src != "" and not text.ends_with(src, "\n")) or lines > 2 * len(entries) + 100) {
+        try rewrite_log(root, entries);
+    }
+    return ok(entries);
+}
+
+# Keeps the JSON lines of the build that just ended, for `voke last`.
+export fn save_last(root: str, lines: str) -> result[void] uses file.write, file.delete {
+    return write_whole(root + last_name, bytes.from_text(lines), "");
+}
+
+# The JSON lines of the last build that ended, or none.
+export fn read_last(root: str) -> option.Option[str] uses file.read {
+    match read_file(root + last_name) {
+        case ok(s) {
+            return option.Option.some(s);
+        }
+        case err(_) {
+            return option.Option.none;
+        }
+    }
+}
+
+# Records a step's success.
+export fn append(root: str, e: fingerprint.Entry) -> result[void] uses file.write {
+    return fs.append_file(root + log_name, entry_line(e));
+}
+
+# Writes a file whole: under a temporary name first, then renamed into place.
+export fn write_whole(path: str, b: bytes, tmp_suffix: str) -> result[void]
+    uses file.write, file.delete {
+    let tmp = path + ".tmp" + tmp_suffix;
+    try fs.write_bytes(tmp, b);
+    remove_file(path);
+    return fs.rename(tmp, path);
+}
+
+fn blob_path(root: str, hash: str) -> str {
+    return root + ".voke/blobs/" + hash;
+}
+
+# Keeps the content of a file in the cache.
+export fn store_blob(root: str, hash: str, b: bytes, tmp_suffix: str) -> result[void]
+    uses file.read, file.write, file.delete {
+    if is_file(blob_path(root, hash)) {
+        return ok();
+    }
+    return write_whole(blob_path(root, hash), b, tmp_suffix);
+}
+
+record Manifest {
+    outs: list[fingerprint.OutHash];
+}
+
+# Records that fingerprint fp gave these outputs (their contents already stored).
+export fn write_manifest(root: str, fp: str, outs: list[fingerprint.OutHash]) -> result[void]
+    uses file.write, file.delete {
+    let j = try json.write_json(json.to_json(new Manifest { outs: outs }));
+    return write_whole(root + ".voke/cache/" + fp, bytes.from_text(j), "");
+}
+
+# The outputs fingerprint fp gave before, if the cache has them.
+export fn read_manifest(root: str, fp: str) -> option.Option[list[fingerprint.OutHash]]
+    uses file.read {
+    let path = root + ".voke/cache/" + fp;
+    if not is_file(path) {
+        return option.Option.none;
+    }
+    match read_file(path) {
+        case ok(src) {
+            match json.parse_json(src) {
+                case ok(j) {
+                    let r: result[Manifest] = json.from_json(j);
+                    match r {
+                        case ok(man) {
+                            return option.Option.some(man.outs);
+                        }
+                        case err(_) {
+                            return option.Option.none;
+                        }
+                    }
+                }
+                case err(_) {
+                    return option.Option.none;
+                }
+            }
+        }
+        case err(_) {
+            return option.Option.none;
+        }
+    }
+}
+
+# Writes cached outputs back into the project, byte for byte, with their executable bits;
+# err when a stored content is gone or damaged.
+export fn restore(root: str, outs: list[fingerprint.OutHash]) -> result[void]
+    uses file.read, file.write, file.delete {
+    for o in outs {
+        let b = try fs.read_bytes(blob_path(root, o.hash));
+        if fingerprint.sha_bytes(b) != o.hash {
+            return err("damaged cache entry for " + o.path);
+        }
+        try put_file(root + o.path, b, o.exec);
+    }
+    return ok();
+}
+
+# Writes a file whole, with its directories and its executable bit.
+export fn put_file(path: str, b: bytes, exec: bool) -> result[void] uses file.write, file.delete {
+    try fs.make_dir(paths.dir(path));
+    remove_file(path);
+    try fs.write_bytes(path, b);
+    return fs.set_executable(path, exec);
+}
+
+# Copies a file, its executable bit included.
+export fn copy_file(from: str, to: str) -> result[void] uses file.read, file.write, file.delete {
+    let b = try fs.read_bytes(from);
+    return put_file(to, b, try fs.executable(from));
+}
+
+# The working directory argument for the project.
+export fn dir_arg(root: str) -> str {
+    if root == "" {
+        return "./";
+    }
+    return root;
+}
+
+# A file's hash with the time and size it had when read, at the build that read it.
+export record Stamp {
+    modified: int;
+    size: int;
+    hash: str;
+    seen: int;
+}
+
+# How long before a build a file must have last changed for its stamp to stand in for reading
+# it: a file rewritten within the same clock tick as an earlier read keeps its time.
+const settle_ms = 1000;
+
+# Whether a stamp still gives the file's hash, its time and size being as recorded.
+#     reusable(new Stamp { modified: 1000, size: 3, hash: "h", seen: 5000 }, 1000, 3) is true
+#     reusable(new Stamp { modified: 1000, size: 3, hash: "h", seen: 5000 }, 1001, 3) is false
+#     reusable(new Stamp { modified: 1000, size: 3, hash: "h", seen: 5000 }, 1000, 4) is false
+#     reusable(new Stamp { modified: 4500, size: 3, hash: "h", seen: 5000 }, 4500, 3) is false
+export fn reusable(s: Stamp, modified: int, size: int) -> bool {
+    return modified >= 0 and s.modified == modified and s.size == size and s.modified + settle_ms < s.seen;
+}
+
+const stamps_name = ".voke/stamps";
+
+# The stamps of the last builds, by path.
+export fn load_stamps(root: str) -> map[str, Stamp] uses file.read {
+    let parsed: result[map[str, Stamp]] = json.from_json(value_or(
+        json.parse_json(value_or(read_file(root + stamps_name), "{}")),
+        json.Json.null
+    ));
+    return value_or(parsed, new map[str, Stamp]);
+}
+
+# Keeps the stamps for the next build.
+export fn save_stamps(root: str, stamps: map[str, Stamp]) -> result[void]
+    uses file.write, file.delete {
+    let j = try json.write_json(json.to_json(stamps));
+    return write_whole(root + stamps_name, bytes.from_text(j), "");
+}
+
+# The hash of a file ("" when it is not a file), from its stamp when that still holds; a new
+# stamp, read at a build that started at `started`, is recorded in stamps.
+export fn stamped_hash(path: str, key: str, stamps: map[str, Stamp], started: int) -> str
+    uses file.read {
+    match fs.info(path) {
+        case ok(i) {
+            match i {
+                case file(size) {
+                    let m = value_or(fs.modified(path), -1);
+                    if has(stamps, key) and reusable(stamps[key], m, size) {
+                        return stamps[key].hash;
+                    }
+                    let h = hash_file(path);
+                    if h != "" and m >= 0 {
+                        set stamps[key] = new Stamp {
+                            modified: m,
+                            size: size,
+                            hash: h,
+                            seen: started
+                        };
+                    }
+                    return h;
+                }
+                case missing, directory, other {
+                    return "";
+                }
+            }
+        }
+        case err(_) {
+            return "";
+        }
+    }
+}

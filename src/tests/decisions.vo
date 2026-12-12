@@ -1,0 +1,263 @@
+import std.json;
+import std.text;
+import tests.harness;
+
+const greet_file = "let greeting = \"hello\"\nlet flags = [\"-a\"]\nrule g {\n    out = [\"g.txt\"]\n    run = [\"sh\", \"-c\", \"printf %s \\\"$1\\\" > g.txt\", \"sh\", greeting]\n}\nrule all {\n    in = [\"g.txt\"]\n}\n";
+
+test "overrides: a changed value reruns the step as rule changed, a list or unknown name is refused"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("overrides", [["Vokefile", greet_file]]);
+    expect_eq(harness.voke("overrides", "build").code, 0);
+    expect_eq(harness.get("overrides", "g.txt"), "hello");
+    let changed = harness.voke("overrides", "build --json 'greeting=good bye'");
+    expect_eq(harness.reasons(changed.stdout, "g"), ["rule changed"]);
+    expect_eq(harness.get("overrides", "g.txt"), "good bye");
+    expect_eq(
+        harness.statuses(harness.voke("overrides", "build --json 'greeting=good bye'").stdout)["g"],
+        "uptodate"
+    );
+    let list_override = harness.voke("overrides", "build flags=x");
+    expect_eq(list_override.code, 2);
+    expect(text.contains(list_override.stderr, "error: cannot override flags"));
+    let unknown = harness.voke("overrides", "build nope=1");
+    expect_eq(unknown.code, 2);
+    expect(text.contains(unknown.stderr, "error: cannot override nope"));
+}
+
+const chain_file = "rule a {\n    in = [\"a.in\"]\n    out = [\"a.out\"]\n    run = [\"tools/copy.sh\", \"a.in\", \"a.out\"]\n    env = [\"MODE\"]\n}\nrule b {\n    in = [\"a.out\"]\n    out = [\"b.out\"]\n    run = [\"cp\", \"a.out\", \"b.out\"]\n}\nrule t {\n    in = [\"b.out\"]\n    run = [\"cat\", \"b.out\"]\n}\nrule all {\n    in = [\"b.out\"]\n}\n";
+const copy_tool = "#!/bin/sh\ncat \"$1\" > \"$2\"\n";
+
+fn chain(name: str) uses file.read, file.write, process("sh") {
+    harness.fresh(name, [
+        ["Vokefile", chain_file],
+        ["a.in", "one\n"],
+        ["tools/copy.sh", copy_tool]
+    ]);
+    let _ = harness.sh_in(name, [], "chmod +x tools/copy.sh");
+}
+
+test "reasons: new, no outputs, input changed and input will be rebuilt through --json, -n and --explain"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    chain("reasons");
+    let first = harness.voke("reasons", "build --json all t");
+    expect_eq(harness.reasons(first.stdout, "a"), ["new"]);
+    expect_eq(harness.reasons(first.stdout, "t"), ["no outputs"]);
+    harness.put("reasons", "a.in", "two\n");
+    let dry = harness.voke("reasons", "build -n");
+    expect_eq(dry.code, 0);
+    expect(text.contains(dry.stdout, "would run a: input changed: a.in\n"));
+    expect(text.contains(dry.stdout, "would run b: input will be rebuilt: a.out\n"));
+    let dry_json = harness.voke("reasons", "build -n --json");
+    expect_eq(harness.statuses(dry_json.stdout)["b"], "wouldrun");
+    expect_eq(harness.reasons(dry_json.stdout, "b"), ["input will be rebuilt: a.out"]);
+    expect_eq(harness.get("reasons", "b.out"), "one\n");
+    let explained = harness.voke("reasons", "build --explain");
+    expect(text.contains(explained.stdout, "== a\n   because: input changed: a.in\n"));
+    expect(text.contains(explained.stdout, "== b\n   because: input changed: a.out\n"));
+    expect_eq(harness.get("reasons", "b.out"), "two\n");
+}
+
+test "reasons: rule changed, env changed, tool changed, output missing and output modified"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    chain("reasons2");
+    let _ = harness.voke("reasons2", "build");
+    let env_set = harness.voke_env("reasons2", ["MODE=x"], "build --json");
+    expect_eq(harness.reasons(env_set.stdout, "a"), ["env changed: MODE"]);
+    harness.put("reasons2", "tools/copy.sh", copy_tool + "# v2\n");
+    harness.put("reasons2", "b.out", "edited\n");
+    let both = harness.voke_env("reasons2", ["MODE=x"], "build -n --json");
+    expect_eq(harness.reasons(both.stdout, "a"), ["tool changed: tools/copy.sh"]);
+    expect_eq(harness.reasons(both.stdout, "b"), [
+        "input will be rebuilt: a.out",
+        "output modified: b.out"
+    ]);
+    let _ = harness.sh_in("reasons2", [], "rm b.out");
+    let explained = harness.voke_env("reasons2", ["MODE=x"], "build --explain");
+    expect(text.contains(explained.stdout, "   because: tool changed: tools/copy.sh\n"));
+    expect(text.contains(explained.stdout, "== b (restored)\n   because: output missing: b.out\n"));
+    harness.put("reasons2", "Vokefile", text.replace(
+        chain_file,
+        "[\"cp\", \"a.out\", \"b.out\"]",
+        "[\"cp\", \"-p\", \"a.out\", \"b.out\"]"
+    ));
+    let rule_changed = harness.voke_env("reasons2", ["MODE=x"], "build --json");
+    expect_eq(harness.reasons(rule_changed.stdout, "b"), ["rule changed"]);
+    expect_eq(harness.statuses(rule_changed.stdout)["b"], "ran");
+}
+
+test "early cutoff: a step whose input is rebuilt with the same bytes stays up to date"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule first {\n    in = [\"src.txt\"]\n    out = [\"mid.txt\"]\n    run = [\"sh\", \"-c\", \"read l < src.txt; printf '%s\\\\n' \\\"$l\\\" > mid.txt\"]\n}\nrule last {\n    in = [\"mid.txt\"]\n    out = [\"final.txt\"]\n    run = [\"cp\", \"mid.txt\", \"final.txt\"]\n}\nrule all {\n    in = [\"final.txt\"]\n}\n";
+    harness.fresh("cutoff", [["Vokefile", src], ["src.txt", "head\ntail\n"]]);
+    expect_eq(harness.voke("cutoff", "build").code, 0);
+    expect_eq(harness.get("cutoff", "final.txt"), "head\n");
+    harness.put("cutoff", "src.txt", "head\nanother tail\n");
+    let out = harness.voke("cutoff", "build --json");
+    expect_eq(harness.statuses(out.stdout)["first"], "ran");
+    expect_eq(harness.statuses(out.stdout)["last"], "uptodate");
+}
+
+const cache_file = "rule mk {\n    in = [\"prog.src\", \"v.txt\"]\n    out = [\"bin/prog\"]\n    run = [\"sh\", \"-c\", \"cp prog.src bin/prog && cat v.txt >> bin/prog && printf x >> runs.log\"]\n}\nrule all {\n    in = [\"bin/prog\"]\n}\n";
+
+test "cache: an input changed and changed back is restored, not run, with its executable bit"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("cache", [
+        ["Vokefile", cache_file],
+        ["prog.src", "#!/bin/sh\n"],
+        ["v.txt", "echo one\n"]
+    ]);
+    let _ = harness.sh_in("cache", [], "chmod +x prog.src");
+    let _ = harness.voke("cache", "build");
+    harness.put("cache", "v.txt", "echo two\n");
+    let _ = harness.voke("cache", "build");
+    let _ = harness.sh_in("cache", [], "chmod -x bin/prog");
+    harness.put("cache", "v.txt", "echo one\n");
+    let back = harness.voke("cache", "build --json");
+    expect_eq(harness.statuses(back.stdout)["mk"], "restored");
+    expect_eq(harness.get("cache", "runs.log"), "xx");
+    expect_eq(harness.get("cache", "bin/prog"), "#!/bin/sh\necho one\n");
+    expect(harness.executable("cache", "bin/prog"));
+    expect_eq(harness.sh_in("cache", [], "./bin/prog").stdout, "one\n");
+}
+
+test "outputs: an edited output and a deleted output are brought back"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("outputs", [
+        ["Vokefile", cache_file],
+        ["prog.src", "#!/bin/sh\n"],
+        ["v.txt", "echo one\n"]
+    ]);
+    let _ = harness.voke("outputs", "build");
+    harness.put("outputs", "bin/prog", "garbage");
+    let edited = harness.voke("outputs", "build --json");
+    expect_eq(harness.reasons(edited.stdout, "mk"), ["output modified: bin/prog"]);
+    expect_eq(harness.get("outputs", "bin/prog"), "#!/bin/sh\necho one\n");
+    let _ = harness.sh_in("outputs", [], "rm bin/prog");
+    let deleted = harness.voke("outputs", "build --json");
+    expect_eq(harness.reasons(deleted.stdout, "mk"), ["output missing: bin/prog"]);
+    expect_eq(harness.get("outputs", "bin/prog"), "#!/bin/sh\necho one\n");
+    expect_eq(harness.statuses(harness.voke("outputs", "build --json").stdout)["mk"], "uptodate");
+}
+
+test "tool and env: a changed project tool and a changed, set and unset env value rerun the step"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule a {\n    out = [\"a.out\"]\n    run = [\"tools/gen.sh\"]\n    env = [\"COLOR\"]\n}\nrule all {\n    in = [\"a.out\"]\n}\n";
+    harness.fresh("toolenv", [
+        ["Vokefile", src],
+        ["tools/gen.sh", "#!/bin/sh\nprintf '%s' \"${COLOR-none}\" > a.out\n"]
+    ]);
+    let _ = harness.sh_in("toolenv", [], "chmod +x tools/gen.sh");
+    let _ = harness.voke("toolenv", "build");
+    expect_eq(harness.get("toolenv", "a.out"), "none");
+    let set_now = harness.voke_env("toolenv", ["COLOR=red"], "build --json");
+    expect_eq(harness.reasons(set_now.stdout, "a"), ["env changed: COLOR"]);
+    expect_eq(harness.get("toolenv", "a.out"), "red");
+    let changed = harness.voke_env("toolenv", ["COLOR=blue"], "build --json");
+    expect_eq(harness.reasons(changed.stdout, "a"), ["env changed: COLOR"]);
+    let same = harness.voke_env("toolenv", ["COLOR=blue"], "build --json");
+    expect_eq(harness.statuses(same.stdout)["a"], "uptodate");
+    let unset = harness.voke("toolenv", "build --json");
+    expect_eq(harness.reasons(unset.stdout, "a"), ["env changed: COLOR"]);
+    expect_eq(harness.get("toolenv", "a.out"), "none");
+    harness.put("toolenv", "tools/gen.sh", "#!/bin/sh\nprintf 'v2' > a.out\n");
+    let tool = harness.voke("toolenv", "build --json");
+    expect_eq(harness.reasons(tool.stdout, "a"), ["tool changed: tools/gen.sh"]);
+    expect_eq(harness.get("toolenv", "a.out"), "v2");
+}
+
+const stamp_file = "rule c {\n    in = [\"src.txt\"]\n    out = [\"out.txt\"]\n    run = [\"cp\", \"src.txt\", \"out.txt\"]\n}\nrule all {\n    in = [\"out.txt\"]\n}\n";
+
+test "timestamps: a file is hashed again when its time or size changed, and not read while both stay"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("stamps", [["Vokefile", stamp_file], ["src.txt", "aaa\n"]]);
+    let _ = harness.sh_in("stamps", [], "touch -d @1000000000 src.txt");
+    expect_eq(harness.statuses(harness.voke("stamps", "build --json").stdout)["c"], "ran");
+    expect_eq(harness.statuses(harness.voke("stamps", "build --json").stdout)["c"], "uptodate");
+    harness.put("stamps", "src.txt", "bbb\n");
+    let same_size = harness.voke("stamps", "build --json");
+    expect_eq(harness.reasons(same_size.stdout, "c"), ["input changed: src.txt"]);
+    let _ = harness.sh_in("stamps", [], "touch -d @1000000000 src.txt");
+    let _ = harness.voke("stamps", "build");
+    let _ = harness.voke("stamps", "build");
+    harness.put("stamps", "src.txt", "ccc\n");
+    let _ = harness.sh_in("stamps", [], "touch -d @1000000000 src.txt");
+    expect_eq(harness.statuses(harness.voke("stamps", "build --json").stdout)["c"], "uptodate");
+    harness.put("stamps", "src.txt", "cccc\n");
+    let _ = harness.sh_in("stamps", [], "touch -d @1000000000 src.txt");
+    expect_eq(harness.reasons(harness.voke("stamps", "build --json").stdout, "c"), [
+        "input changed: src.txt"
+    ]);
+    expect_eq(harness.get("stamps", "out.txt"), "cccc\n");
+}
+
+test "reasons: in --json each reason is an object with its kind and the path or name it is about"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    chain("reason_objects");
+    expect_eq(harness.voke("reason_objects", "build").code, 0);
+    harness.put("reason_objects", "a.in", "two\n");
+    let out = harness.voke_env("reason_objects", ["MODE=fast"], "build --json -n").stdout;
+    for line in text.lines(out) {
+        if text.contains(line, "\"name\":\"a\"") {
+            expect(text.contains(
+                line,
+                "\"reasons\":[{\"kind\":\"env changed\",\"name\":\"MODE\"},{\"kind\":\"input changed\",\"path\":\"a.in\"}]"
+            ));
+        }
+    }
+    expect_eq(harness.reasons(out, "a"), ["env changed: MODE", "input changed: a.in"]);
+}
+
+const loud_file = "rule loud {\n    run = [\"sh\", \"-c\", \"i=0; while [ $i -lt 1000 ]; do echo line$i; i=$((i+1)); done; echo oops >&2\"]\n}\nrule all {\n    in = []\n}\n";
+
+test "output: --max-output keeps the head and tail of a command's output and says how much was cut"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("loud", [["Vokefile", loud_file]]);
+    let out = harness.voke("loud", "build loud --json --max-output 100").stdout;
+    let e = harness.events(out)[0];
+    let stdout = value_or(json.text_field(e, "stdout"), "");
+    expect(text.starts_with(stdout, "line0\nline1\n"));
+    expect(text.ends_with(stdout, "line998\nline999\n"));
+    expect(text.contains(stdout, " bytes cut]"));
+    let cut = value_or(json.int_field(e, "stdout_cut"), -1);
+    expect_eq(len(stdout), 100 + len("\n[voke:  bytes cut]\n") + len(str(cut)));
+    expect_eq(value_or(json.text_field(e, "stderr"), ""), "oops\n");
+    expect_eq(value_or(json.int_field(e, "stderr_cut"), -1), 0);
+    let whole = harness.voke("loud", "build loud --json").stdout;
+    expect_eq(value_or(json.int_field(harness.events(whole)[0], "stdout_cut"), -1), 0);
+    let shown = harness.voke("loud", "build loud --max-output 100");
+    expect(text.contains(shown.stdout, " bytes cut]\n"));
+}
+
+test "output: voke last gives the last build's JSON lines with output uncut, or exit 2 before one"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("last", [["Vokefile", loud_file]]);
+    let none = harness.voke("last", "last");
+    expect_eq(none.code, 2);
+    expect(text.contains(none.stderr, "error: no build has ended here yet"));
+    expect_eq(harness.voke("last", "build loud --max-output 100").code, 0);
+    let out = harness.voke("last", "last");
+    expect_eq(out.code, 0);
+    let evs = harness.events(out.stdout);
+    expect_eq(len(evs), 2);
+    expect(text.ends_with(value_or(json.text_field(evs[0], "stdout"), ""), "line998\nline999\n"));
+    expect(len(value_or(json.text_field(evs[0], "stdout"), "")) > 5000);
+    expect_eq(value_or(json.int_field(evs[0], "stdout_cut"), -1), 0);
+    expect_eq(value_or(json.text_field(evs[1], "event"), ""), "summary");
+    expect_eq(harness.voke("last", "build -n loud").code, 0);
+    expect_eq(harness.voke("last", "last").stdout, out.stdout);
+}
+
+test "output: every JSON line voke writes has the schema version v 1"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    chain("versioned");
+    var lines = text.lines(harness.voke("versioned", "build --json").stdout);
+    for cmd in ["graph --json", "last", "build nope --json", "build -n --json"] {
+        for line in text.lines(harness.voke("versioned", cmd).stdout) {
+            push(lines, line);
+        }
+    }
+    expect(len(lines) > 10);
+    for e in harness.events(join(lines, "\n")) {
+        expect_eq(value_or(json.int_field(e, "v"), 0), 1);
+    }
+}

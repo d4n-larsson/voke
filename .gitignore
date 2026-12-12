@@ -1,0 +1,8 @@
+/voke
+/build/
+/tmp/
+.voke/
+__pycache__/
+*.egg-info/
+/site/pygments_voke/build/
+.idea/

@@ -1,0 +1,214 @@
+import syntax;
+
+record Parser {
+    toks: list[syntax.Tok];
+    i: int;
+}
+
+fn cur(p: Parser) -> syntax.Tok {
+    return p.toks[p.i];
+}
+
+fn next(p: Parser) -> syntax.Tok {
+    let t = p.toks[p.i];
+    if t.kind != "eof" {
+        set p.i = p.i + 1;
+    }
+    return t;
+}
+
+fn describe(t: syntax.Tok) -> str {
+    match t.kind {
+        case "str" {
+            return "a string";
+        }
+        case "eof" {
+            return "end of file";
+        }
+        else {
+            return "`" + t.text + "`";
+        }
+    }
+}
+
+# The error at token t: the lexer's own when t is a `bad` token.
+fn fail(t: syntax.Tok, message: str) -> syntax.Diag {
+    if t.kind == "bad" {
+        return syntax.diag(t.pos, "syntax", t.text);
+    }
+    return syntax.diag(t.pos, "syntax", message);
+}
+
+fn want(p: Parser, kind: str, what: str) -> result[syntax.Tok, syntax.Diag] {
+    let t = cur(p);
+    if t.kind != kind {
+        return err(fail(t, "expected " + what + ", found " + describe(t)));
+    }
+    return ok(next(p));
+}
+
+fn want_name(p: Parser) -> result[syntax.Tok, syntax.Diag] {
+    return want(p, "name", "a name");
+}
+
+fn parse_args(p: Parser, close: str) -> result[list[syntax.Expr], syntax.Diag] {
+    let items = new list[syntax.Expr];
+    while cur(p).kind != close {
+        push(items, try parse_expr(p));
+        if cur(p).kind == "," {
+            let _ = next(p);
+            if close == ")" and cur(p).kind == close {
+                return err(fail(cur(p), "expected a value, found `)`"));
+            }
+        } else if cur(p).kind != close {
+            let t = cur(p);
+            return err(fail(t, "expected `,` or `" + close + "`, found " + describe(t)));
+        }
+    }
+    let _ = next(p);
+    return ok(items);
+}
+
+fn parse_term(p: Parser) -> result[syntax.Expr, syntax.Diag] {
+    let t = cur(p);
+    if t.kind == "str" {
+        let _ = next(p);
+        return ok(syntax.Expr.lit_str { value: t.text, pos: t.pos });
+    }
+    if t.kind == "[" {
+        let _ = next(p);
+        let items = try parse_args(p, "]");
+        return ok(syntax.Expr.list_lit { items: items, pos: t.pos });
+    }
+    if t.kind != "name" {
+        return err(fail(t, "expected a value, found " + describe(t)));
+    }
+    let _ = next(p);
+    if t.text == "true" or t.text == "false" {
+        return ok(syntax.Expr.lit_bool { value: t.text == "true", pos: t.pos });
+    }
+    if cur(p).kind == "(" {
+        let _ = next(p);
+        let call_args = try parse_args(p, ")");
+        return ok(syntax.Expr.call { name: t.text, args: call_args, pos: t.pos });
+    }
+    return ok(syntax.Expr.name_ref { name: t.text, pos: t.pos });
+}
+
+fn parse_expr(p: Parser) -> result[syntax.Expr, syntax.Diag] {
+    var e = try parse_term(p);
+    while cur(p).kind == "+" {
+        let _ = next(p);
+        let right = try parse_term(p);
+        set e = syntax.Expr.plus { left: e, right: right, pos: syntax.expr_pos(e) };
+    }
+    return ok(e);
+}
+
+fn parse_item(p: Parser, is_let: bool) -> result[syntax.Item, syntax.Diag] {
+    let name = try want_name(p);
+    let _ = try want(p, "=", "`=`");
+    let value = try parse_expr(p);
+    return ok(new syntax.Item { is_let: is_let, name: name.text, pos: name.pos, value: value });
+}
+
+fn parse_rule(p: Parser) -> result[syntax.Rule, syntax.Diag] {
+    let name = try want_name(p);
+    let r = new syntax.Rule {
+        name: name.text,
+        pos: name.pos,
+        loop_var: "",
+        loop_pos: name.pos,
+        loop_expr: [],
+        items: []
+    };
+    if cur(p).kind == "name" and cur(p).text == "for" {
+        let _ = next(p);
+        let var_tok = try want_name(p);
+        set r.loop_var = var_tok.text;
+        set r.loop_pos = var_tok.pos;
+        let kw = cur(p);
+        if kw.kind != "name" or kw.text != "in" {
+            return err(fail(kw, "expected `in`, found " + describe(kw)));
+        }
+        let _ = next(p);
+        push(r.loop_expr, try parse_expr(p));
+    }
+    let _ = try want(p, "{", "`{`");
+    while cur(p).kind != "}" {
+        let t = cur(p);
+        if t.kind == "name" and t.text == "let" {
+            let _ = next(p);
+            push(r.items, try parse_item(p, true));
+        } else {
+            push(r.items, try parse_item(p, false));
+        }
+    }
+    let _ = next(p);
+    return ok(r);
+}
+
+fn parse_pool(p: Parser) -> result[syntax.Stmt, syntax.Diag] {
+    let name = try want_name(p);
+    let _ = try want(p, "=", "`=`");
+    let size = try want(p, "int", "an integer from 1 to 64");
+    let n = value_or(parse_int(size.text), 0);
+    if n < 1 or n > 64 or (len(size.text) > 1 and slice(size.text, 0, 1) == "0") {
+        return err(fail(size, "expected an integer from 1 to 64, found " + size.text));
+    }
+    return ok(syntax.Stmt.pool_s { name: name.text, pos: name.pos, size: n });
+}
+
+fn statement(p: Parser) -> result[syntax.Stmt, syntax.Diag] {
+    let t = next(p);
+    let kw = t.text;
+    if t.kind == "name" and kw == "let" {
+        return ok(syntax.Stmt.let_s(try parse_item(p, true)));
+    }
+    if t.kind == "name" and kw == "pool" {
+        return parse_pool(p);
+    }
+    if t.kind == "name" and kw == "rule" {
+        return ok(syntax.Stmt.rule_s(try parse_rule(p)));
+    }
+    return err(fail(t, "expected `let`, `pool` or `rule`, found " + describe(t)));
+}
+
+# Where parsing resumes after an error: the first `let`, `pool` or `rule` in column 1 at or after
+# token i, or the end of the file.
+fn resume(p: Parser, i: int) -> int {
+    var j = i;
+    while p.toks[j].kind != "eof" {
+        let t = p.toks[j];
+        let kw = t.text == "let" or t.text == "pool" or t.text == "rule";
+        if t.kind == "name" and kw and t.pos.col == 1 {
+            return j;
+        }
+        set j = j + 1;
+    }
+    return j;
+}
+
+# The statements of a build file, or its syntax errors: one per statement, parsing resuming after
+# each at the next statement that starts in column 1.
+export fn parse(src: str) -> result[list[syntax.Stmt], list[syntax.Diag]] {
+    let p = new Parser { toks: syntax.lex(src), i: 0 };
+    let out = new list[syntax.Stmt];
+    let errs = new list[syntax.Diag];
+    while cur(p).kind != "eof" {
+        let start = p.i;
+        match statement(p) {
+            case ok(st) {
+                push(out, st);
+            }
+            case err(d) {
+                push(errs, d);
+                set p.i = resume(p, start + 1);
+            }
+        }
+    }
+    if len(errs) > 0 {
+        return err(errs);
+    }
+    return ok(out);
+}

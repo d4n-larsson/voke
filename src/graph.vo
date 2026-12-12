@@ -1,0 +1,270 @@
+import eval;
+import std.option;
+import std.text;
+import syntax;
+
+export record Graph {
+    insts: list[eval.Inst];
+    maker: map[str, int];
+    by_name: map[str, int];
+    by_rule: map[str, list[int]];
+    deps: list[list[int]];
+    pools: map[str, int];
+}
+
+# The step that makes p, or -1.
+export fn maker_of(g: Graph, p: str) -> int {
+    return get_or(g.maker, p, -1);
+}
+
+fn add_dep(ds: list[int], d: int) {
+    if d >= 0 and not has_dep(ds, d) {
+        push(ds, d);
+    }
+}
+
+fn has_dep(ds: list[int], d: int) -> bool {
+    return any(ds, fn(x) => x == d);
+}
+
+# The graph's indexes; an output made twice is an error at the second maker, the first keeping it.
+fn index(prog: eval.Program, errs: list[syntax.Diag]) -> Graph {
+    let g = new Graph {
+        insts: prog.insts,
+        maker: new map[str, int],
+        by_name: new map[str, int],
+        by_rule: new map[str, list[int]],
+        deps: [],
+        pools: prog.pools
+    };
+    for i, inst in prog.insts {
+        set g.by_name[inst.name] = i;
+        if not has(g.by_rule, inst.rule) {
+            set g.by_rule[inst.rule] = new list[int];
+        }
+        push(g.by_rule[inst.rule], i);
+        for o in inst.outputs {
+            if has(g.maker, o) {
+                let first = prog.insts[g.maker[o]].name;
+                push(errs, syntax.diag(
+                    inst.out_pos,
+                    "duplicate-output",
+                    "output " + o + " is made by both " + first + " and " + inst.name
+                ));
+                continue;
+            }
+            set g.maker[o] = i;
+        }
+    }
+    return g;
+}
+
+fn link(g: Graph) {
+    for inst in g.insts {
+        let ds = new list[int];
+        for p in inst.inputs {
+            add_dep(ds, maker_of(g, p));
+        }
+        if len(inst.run) > 0 and text.contains(inst.run[0], "/") {
+            add_dep(ds, maker_of(g, inst.run[0]));
+        }
+        push(g.deps, ds);
+    }
+}
+
+fn find_cycle(g: Graph, u: int, color: list[int], stack: list[int]) -> list[int] {
+    set color[u] = 1;
+    push(stack, u);
+    for v in g.deps[u] {
+        if color[v] == 1 {
+            let start = lists_index(stack, v);
+            return slice(stack, start, len(stack));
+        }
+        if color[v] == 0 {
+            let c = find_cycle(g, v, color, stack);
+            if len(c) > 0 {
+                return c;
+            }
+        }
+    }
+    let _ = value_or(pop(stack), 0);
+    set color[u] = 2;
+    return new list[int];
+}
+
+fn lists_index(xs: list[int], x: int) -> int {
+    for i, y in xs {
+        if y == x {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn check_cycles(g: Graph) -> result[void, syntax.Diag] {
+    let color = map(g.insts, fn(i) => 0);
+    for u in 0..len(g.insts) {
+        if color[u] == 0 {
+            let c = find_cycle(g, u, color, new list[int]);
+            if len(c) > 0 {
+                let names = [g.insts[c[0]].name];
+                for k in 0..len(c) {
+                    push(names, g.insts[c[len(c) - 1 - k]].name);
+                }
+                return err(syntax.diag(
+                    g.insts[c[0]].rule_pos,
+                    "cycle",
+                    "cycle: " + join(names, " -> ")
+                ));
+            }
+        }
+    }
+    return ok();
+}
+
+# The graph of the steps, checked: no output made twice, every input made or on disk, no cycle.
+# Every error of the first two is given, and the first cycle found.
+export fn build[E: effects](
+    prog: eval.Program,
+    exists: fn(str) -> bool uses E
+) -> result[Graph, list[syntax.Diag]] uses E {
+    let errs = new list[syntax.Diag];
+    let g = index(prog, errs);
+    # One error per place is reported, so the first missing input of a field is enough, and once a
+    # field has one, its other instances need no (costly) suggestion.
+    let reported = new map[str, bool];
+    for inst in g.insts {
+        let place = format("{}:{}", inst.in_pos.line, inst.in_pos.col);
+        if has(reported, place) {
+            continue;
+        }
+        let missing = filter(inst.inputs, fn(p) => not has(g.maker, p));
+        match first_where(missing, exists) {
+            case some(p) {
+                set reported[place] = true;
+                push(errs, missing_input(g, inst, p));
+            }
+            case none {
+            }
+        }
+    }
+    return linked(g, errs);
+}
+
+fn first_where[E: effects](paths: list[str], exists: fn(str) -> bool uses E) -> option.Option[str]
+    uses E {
+    for p in paths {
+        if not exists(p) {
+            return option.Option.some(p);
+        }
+    }
+    return option.Option.none;
+}
+
+fn missing_input(g: Graph, inst: eval.Inst, p: str) -> syntax.Diag {
+    let d = syntax.diag(
+        inst.in_pos,
+        "missing-input",
+        "no rule makes " + p + " and it is not a file"
+    );
+    return syntax.suggest(d, p, keys(g.maker));
+}
+
+# The graph with its edges, or the errors so far and the first cycle.
+fn linked(g: Graph, errs: list[syntax.Diag]) -> result[Graph, list[syntax.Diag]] {
+    link(g);
+    match check_cycles(g) {
+        case ok() {
+        }
+        case err(d) {
+            push(errs, d);
+        }
+    }
+    if len(errs) > 0 {
+        return err(errs);
+    }
+    return ok(g);
+}
+
+# The steps the targets need (the targets and everything they depend on), as a mark per step;
+# every step when there is no target.
+export fn needed(g: Graph, targets: list[str]) -> result[list[bool], syntax.Diag] {
+    if len(targets) == 0 {
+        return ok(map(g.insts, fn(i) => true));
+    }
+    let marks = map(g.insts, fn(i) => false);
+    let work = new list[int];
+    for t in targets {
+        if has(g.by_name, t) {
+            push(work, g.by_name[t]);
+        } else if has(g.by_rule, t) {
+            for i in g.by_rule[t] {
+                push(work, i);
+            }
+        } else if has(g.maker, t) {
+            push(work, g.maker[t]);
+        } else {
+            let d = syntax.nowhere("unknown-target", "unknown target: " + t);
+            let names = keys(g.by_rule);
+            for k in keys(g.by_name) {
+                push(names, k);
+            }
+            for k in keys(g.maker) {
+                push(names, k);
+            }
+            return err(syntax.suggest(d, t, names));
+        }
+    }
+    while len(work) > 0 {
+        let i = value_or(pop(work), 0);
+        if not marks[i] {
+            set marks[i] = true;
+            for d in g.deps[i] {
+                push(work, d);
+            }
+        }
+    }
+    return ok(marks);
+}
+
+# Whether step a is among the dependencies of step b, direct or not.
+export fn depends_on(g: Graph, b: int, a: int) -> bool {
+    let seen = map(g.insts, fn(i) => false);
+    let work = slice(g.deps[b], 0, len(g.deps[b]));
+    while len(work) > 0 {
+        let i = value_or(pop(work), 0);
+        if i == a {
+            return true;
+        }
+        if not seen[i] {
+            set seen[i] = true;
+            for d in g.deps[i] {
+                push(work, d);
+            }
+        }
+    }
+    return false;
+}
+
+# The needed steps in an order where each comes after its dependencies.
+export fn topo_order(g: Graph, marks: list[bool]) -> list[int] {
+    let done = map(g.insts, fn(i) => false);
+    let out = new list[int];
+    for i in 0..len(g.insts) {
+        if marks[i] {
+            visit(g, i, done, out);
+        }
+    }
+    return out;
+}
+
+fn visit(g: Graph, i: int, done: list[bool], out: list[int]) {
+    if done[i] {
+        return;
+    }
+    set done[i] = true;
+    for d in g.deps[i] {
+        visit(g, d, done, out);
+    }
+    push(out, i);
+}

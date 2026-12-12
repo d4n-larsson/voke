@@ -1,0 +1,81 @@
+# The documentation site. `make site` builds it into build/site; .github/workflows/pages.yml publishes it.
+site_name: voke
+site_description: A build tool that decides by content, written in vo.
+site_url: https://d4n-larsson.github.io/voke/
+repo_url: https://github.com/d4n-larsson/voke
+repo_name: d4n-larsson/voke
+edit_uri: edit/main/site/docs/
+docs_dir: docs
+site_dir: ../build/site
+strict: true
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+theme:
+  name: material
+  font: false # no external fonts: IBM Plex Mono is served with the site
+  logo: assets/voke.svg
+  favicon: assets/voke.svg
+  palette:
+    - scheme: slate
+      primary: custom
+      accent: custom
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.footer
+    - navigation.top
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+plugins:
+  - search
+
+markdown_extensions:
+  - toc:
+      permalink: true
+  - admonition
+  - attr_list
+  - tables
+  - pymdownx.highlight:
+      use_pygments: true
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.superfences
+  - pymdownx.blocks.tab:
+      alternate_style: true
+  - pymdownx.blocks.html
+
+extra:
+  generator: false
+
+extra_css:
+  - stylesheets/extra.css
+
+nav:
+  - Home: index.md
+  - For agents: agents.md
+  - Getting started:
+      - Installing: start/install.md
+      - A first build: start/first-build.md
+  - Guide:
+      - The build file: guide/build-file.md
+      - When a step runs: guide/decisions.md
+      - Running in parallel: guide/parallel.md
+      - Discovered inputs: guide/depfiles.md
+      - The sandbox: guide/sandbox.md
+      - State and crashes: guide/state.md
+  - Reference:
+      - Commands and options: reference/commands.md
+      - Build file errors: reference/errors.md
+      - Output, JSON, graph and profile: reference/output.md
+      - How voke is built: reference/internals.md

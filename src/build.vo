@@ -1,0 +1,406 @@
+import cli;
+import graph;
+import report;
+import runner;
+import sched;
+import std.terminal;
+import std.workers;
+import steps;
+import store;
+
+# A running build: the scheduler, the workers (one per slot) and what has been reported.
+record Run {
+    ctx: steps.Ctx;
+    opts: cli.Opts;
+    s: sched.Sched;
+    decisions: map[int, steps.Decision];
+    ws: list[workers.Worker[runner.Job, runner.JobResult]];
+    slot_step: list[int];
+    counts: report.Counts;
+    reported: map[int, bool];
+    spans: list[report.Span];
+    t0: int;
+    width: int;
+    since: map[int, int];
+    total: int;
+    shown: bool;
+    # The JSON lines of the build, output uncut, for .voke/last.
+    saved: list[str];
+}
+
+fn outcome(name: str, status: str, reasons: list[str]) -> report.Outcome {
+    return new report.Outcome {
+        name: name,
+        status: status,
+        reasons: reasons,
+        ms: 0,
+        code: -1,
+        stdout: "",
+        stderr: "",
+        error: "",
+        stdout_cut: 0,
+        stderr_cut: 0
+    };
+}
+
+# Erases the status line, if one is shown.
+fn clear_status(r: Run) uses console {
+    if r.shown {
+        write("\r\u{1b}[K");
+        set r.shown = false;
+    }
+}
+
+# Draws the status line in place, on a terminal only.
+fn show_status(r: Run) uses console, clock {
+    if r.width == 0 {
+        return;
+    }
+    let running = map(
+        keys(r.since),
+        fn(i) => new report.Running { name: r.ctx.g.insts[i].name, since_ms: r.since[i] }
+    );
+    write(
+        "\r" + report.status_line(len(r.reported), r.total, running, now_ms(), r.width) + "\u{1b}[K"
+    );
+    set r.shown = true;
+}
+
+# The width of the terminal stdout is, or 0 when it is not one (or the output is JSON).
+fn status_width(opts: cli.Opts) -> int uses console {
+    if opts.json {
+        return 0;
+    }
+    match terminal.size() {
+        case ok(s) {
+            return s.columns;
+        }
+        case err(_) {
+            return 0;
+        }
+    }
+}
+
+# The outcome as shown: its output cut to --max-output.
+fn shown(o: report.Outcome, limit: int) -> report.Outcome {
+    let out = report.keep(o.stdout, limit);
+    let errs = report.keep(o.stderr, limit);
+    let s = new report.Outcome {
+        name: o.name,
+        status: o.status,
+        reasons: o.reasons,
+        ms: o.ms,
+        code: o.code,
+        stdout: out.text,
+        stderr: errs.text,
+        error: o.error,
+        stdout_cut: out.cut,
+        stderr_cut: errs.cut
+    };
+    return s;
+}
+
+fn emit(r: Run, i: int, whole: report.Outcome) uses console {
+    clear_status(r);
+    set r.reported[i] = true;
+    report.count(r.counts, whole.status);
+    push(r.saved, report.step_json(whole));
+    let o = shown(whole, r.opts.max_output);
+    if r.opts.json {
+        print(report.step_json(o));
+    } else {
+        let b = report.block(o, r.opts.explain);
+        if b != "" {
+            write(b);
+        }
+    }
+}
+
+fn pool_index(g: graph.Graph, pools: list[str]) -> list[int] {
+    return map(g.insts, fn(inst) => index_in(pools, inst.pool));
+}
+
+fn index_in(xs: list[str], x: str) -> int {
+    for i, y in xs {
+        if y == x {
+            return i;
+        }
+    }
+    return -1;
+}
+
+fn job_for(r: Run, i: int, slot: int) -> runner.Job uses file.read, env {
+    let inst = r.ctx.g.insts[i];
+    let argv = slice(inst.run, 0, len(inst.run));
+    if inst.sandbox {
+        set argv[0] = r.decisions[i].obs.tool.path;
+    }
+    return new runner.Job {
+        index: i,
+        slot: slot,
+        root: r.ctx.root,
+        argv: argv,
+        vars: steps.command_env(inst),
+        outputs: inst.outputs,
+        depfile: inst.depfile,
+        sandbox: inst.sandbox,
+        copy_in: steps.sandbox_files(r.ctx, inst),
+        path_var: r.ctx.path_var
+    };
+}
+
+fn finish_now(r: Run, i: int, status: str, reasons: list[str]) uses console {
+    emit(r, i, outcome(r.ctx.g.insts[i].name, status, reasons));
+    sched.finish(r.s, i, true);
+}
+
+fn handle(r: Run, i: int) uses console, file.read, file.write, file.delete, env, process("sh") {
+    let inst = r.ctx.g.insts[i];
+    if len(inst.run) == 0 {
+        finish_now(r, i, "uptodate", []);
+        return;
+    }
+    let d = steps.decide(r.ctx, inst);
+    set r.decisions[i] = d;
+    if len(d.reasons) == 0 {
+        finish_now(r, i, "uptodate", []);
+    } else if steps.try_restore(r.ctx, inst, d) {
+        finish_now(r, i, "restored", d.reasons);
+    } else {
+        sched.enqueue(r.s, i);
+    }
+}
+
+fn decide_ready(r: Run) uses console, file.read, file.write, file.delete, env, process("sh") {
+    while true {
+        match sched.take_ready(r.s) {
+            case ok(i) {
+                handle(r, i);
+            }
+            case err(_) {
+                return;
+            }
+        }
+    }
+}
+
+fn free_slot(r: Run) -> result[int] uses file.read, file.write, file.delete, clock, process("sh") {
+    for k, step in r.slot_step {
+        if step < 0 {
+            return ok(k);
+        }
+    }
+    push(r.ws, try map_err(workers.start_worker(runner.worker), workers.worker_error_text));
+    push(r.slot_step, -1);
+    return ok(len(r.ws) - 1);
+}
+
+fn dispatch(r: Run, i: int) -> result[void]
+    uses file.read, file.write, file.delete, clock, env, process("sh") {
+    let slot = try free_slot(r);
+    set r.slot_step[slot] = i;
+    set r.since[i] = now_ms();
+    return map_err(workers.tell(r.ws[slot], job_for(r, i, slot)), workers.worker_error_text);
+}
+
+fn start_ready(r: Run) uses console, file.read, file.write, file.delete, clock, env, process("sh") {
+    while true {
+        match sched.start_next(r.s) {
+            case ok(i) {
+                match dispatch(r, i) {
+                    case ok() {
+                    }
+                    case err(e) {
+                        complete(r, lost(i, -1, e));
+                    }
+                }
+            }
+            case err(_) {
+                return;
+            }
+        }
+    }
+}
+
+fn lost(i: int, slot: int, why: str) -> runner.JobResult {
+    return new runner.JobResult {
+        index: i,
+        slot: slot,
+        code: -1,
+        stdout: "",
+        stderr: "",
+        error: "cannot run the command: " + why,
+        start_ms: 0,
+        end_ms: 0,
+        outs: [],
+        deps: []
+    };
+}
+
+fn ran_outcome(r: Run, res: runner.JobResult, error: str) -> report.Outcome {
+    var status = "ran";
+    if error != "" {
+        set status = "failed";
+    }
+    let o = outcome(r.ctx.g.insts[res.index].name, status, r.decisions[res.index].reasons);
+    set o.ms = res.end_ms - res.start_ms;
+    set o.code = res.code;
+    set o.stdout = res.stdout;
+    set o.stderr = res.stderr;
+    set o.error = error;
+    return o;
+}
+
+fn complete(r: Run, res: runner.JobResult) uses console, file.read, file.write, file.delete {
+    let i = res.index;
+    remove(r.since, i);
+    if res.slot >= 0 {
+        set r.slot_step[res.slot] = -1;
+        push(r.spans, new report.Span {
+            name: r.ctx.g.insts[i].name,
+            start_us: (res.start_ms - r.t0) * 1000,
+            dur_us: (res.end_ms - res.start_ms) * 1000,
+            slot: res.slot + 1
+        });
+    }
+    var error = res.error;
+    if error == "" {
+        match steps.record_run(r.ctx, i, r.decisions[i], res.outs, res.deps) {
+            case ok() {
+            }
+            case err(e) {
+                set error = e;
+            }
+        }
+    }
+    if error != "" {
+        steps.forget_outputs(r.ctx, r.ctx.g.insts[i]);
+    }
+    emit(r, i, ran_outcome(r, res, error));
+    sched.finish(r.s, i, error == "");
+    if error != "" and not r.opts.keep_going {
+        sched.stop(r.s);
+    }
+}
+
+fn wait_one(r: Run) uses console, file.read, file.write, file.delete, clock, process("sh") {
+    var wait = workers.Wait.forever;
+    if r.width > 0 {
+        set wait = workers.Wait.at_most(250);
+    }
+    match workers.receive_first(r.ws, wait) {
+        case ok(a) {
+            match a.message {
+                case ok(res) {
+                    complete(r, res);
+                }
+                case err(e) {
+                    let i = r.slot_step[a.index];
+                    set r.ws[a.index] = value_or(
+                        workers.start_worker(runner.worker),
+                        r.ws[a.index]
+                    );
+                    complete(r, lost(i, a.index, workers.worker_error_text(e)));
+                }
+            }
+        }
+        case err(e) {
+            if e != workers.WorkerError.timed_out {
+                sched.stop(r.s);
+            }
+        }
+    }
+}
+
+fn finish_build(r: Run, marks: list[bool]) -> result[int]
+    uses console, file.write, file.delete, clock {
+    clear_status(r);
+    for i, needed in marks {
+        if needed and not has(r.reported, i) {
+            emit(r, i, outcome(r.ctx.g.insts[i].name, "skipped", []));
+        }
+    }
+    let summary = report.summary_json(r.counts, now_ms() - r.t0);
+    push(r.saved, summary);
+    try store.save_last(r.ctx.root, join(r.saved, "\n") + "\n");
+    if r.opts.json {
+        print(summary);
+    } else {
+        print(report.summary_text(r.counts, false));
+    }
+    if r.opts.profile != "" {
+        try write_file(r.opts.profile, report.profile(r.spans) + "\n");
+    }
+    for w in r.ws {
+        workers.stop_worker(w);
+    }
+    if r.counts.failed > 0 {
+        return ok(1);
+    }
+    return ok(0);
+}
+
+# Brings the needed steps up to date; the exit status.
+export fn run(ctx: steps.Ctx, opts: cli.Opts, marks: list[bool]) -> result[int]
+    uses console, file.read, file.write, file.delete, clock, env, process("sh") {
+    let pools = keys(ctx.g.pools);
+    let caps = map(pools, fn(p) => ctx.g.pools[p]);
+    let r = new Run {
+        ctx: ctx,
+        opts: opts,
+        s: sched.new_sched(ctx.g.deps, marks, pool_index(ctx.g, pools), caps, opts.jobs),
+        decisions: new map[int, steps.Decision],
+        ws: [],
+        slot_step: [],
+        counts: report.no_counts(),
+        reported: new map[int, bool],
+        spans: [],
+        t0: now_ms(),
+        width: status_width(opts),
+        since: new map[int, int],
+        total: len(filter(marks, fn(m) => m)),
+        shown: false,
+        saved: []
+    };
+    while true {
+        decide_ready(r);
+        start_ready(r);
+        if sched.idle(r.s) {
+            break;
+        }
+        show_status(r);
+        wait_one(r);
+    }
+    return finish_build(r, marks);
+}
+
+# Says what would run and why, running nothing; the exit status.
+export fn dry_run(ctx: steps.Ctx, opts: cli.Opts, marks: list[bool]) -> int
+    uses console, file.read, env, process("sh") {
+    let counts = report.no_counts();
+    for i in graph.topo_order(ctx.g, marks) {
+        let inst = ctx.g.insts[i];
+        var o = outcome(inst.name, "uptodate", []);
+        if len(inst.run) > 0 {
+            let d = steps.decide(ctx, inst);
+            if len(d.reasons) > 0 {
+                set o = outcome(inst.name, "wouldrun", d.reasons);
+                for p in inst.outputs {
+                    set ctx.rebuilt[p] = true;
+                }
+            }
+        }
+        report.count(counts, o.status);
+        if opts.json {
+            print(report.step_json(o));
+        } else if o.status == "wouldrun" {
+            print("would run " + o.name + ": " + join(o.reasons, "; "));
+        }
+    }
+    if opts.json {
+        print(report.summary_json(counts, 0));
+    } else {
+        print(report.summary_text(counts, true));
+    }
+    return 0;
+}
