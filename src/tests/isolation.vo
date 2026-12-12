@@ -69,3 +69,19 @@ test "sandbox: a program found through a relative PATH entry runs"
     expect_eq(out.code, 0);
     expect_eq(harness.get("relpath", "a.txt"), "hi\n");
 }
+
+test "outputs: an output that is a link out of the project fails its step, without a crash"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule l {\n    out = [\"l\"]\n    run = [\"ln\", \"-sf\", \"/etc/hostname\", \"l\"]\n}\nrule s {\n    out = [\"sl\"]\n    run = [\"ln\", \"-s\", \"/etc/hostname\", \"sl\"]\n    sandbox = true\n}\n";
+    harness.fresh("linkout", [["Vokefile", src]]);
+    let out = harness.voke("linkout", "build -k --json l s");
+    expect_eq(out.code, 1);
+    expect_eq(
+        harness.step_field(out.stdout, "l", "error"),
+        "output l is a link out of the project"
+    );
+    expect_eq(
+        harness.step_field(out.stdout, "s", "error"),
+        "output sl is a link out of the project"
+    );
+}

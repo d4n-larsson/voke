@@ -303,3 +303,18 @@ test "targets: a loop rule over an empty list is a target that builds nothing"
     expect_eq(harness.voke("emptyloop", "build test").code, 0);
     expect_eq(harness.voke("emptyloop", "build").code, 0);
 }
+
+test "cache: an output is restored, and copied out of a sandbox, with its permissions"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule a {\n    in = [\"src\"]\n    out = [\"key\", \"x\"]\n    run = [\"sh\", \"-c\", \"umask 077; cat src > key; cat src > x; chmod 700 x\"]\n}\nrule s {\n    in = [\"src\"]\n    out = [\"skey\"]\n    run = [\"sh\", \"-c\", \"umask 077; cat src > skey\"]\n    sandbox = true\n}\nrule all {\n    in = [\"key\", \"skey\"]\n}\n";
+    harness.fresh("modes", [["Vokefile", src], ["src", "1\n"]]);
+    let modes = "stat -c %a key x skey; stat -c %a .voke/blobs/* | sort -u";
+    expect_eq(harness.voke("modes", "build").code, 0);
+    expect_eq(harness.sh_in("modes", [], modes).stdout, "600\n700\n600\n600\n");
+    harness.put("modes", "src", "2\n");
+    let _ = harness.voke("modes", "build");
+    harness.put("modes", "src", "1\n");
+    let back = harness.voke("modes", "build --json");
+    expect_eq(harness.statuses(back.stdout)["a"], "restored");
+    expect_eq(harness.sh_in("modes", [], modes).stdout, "600\n700\n600\n600\n");
+}

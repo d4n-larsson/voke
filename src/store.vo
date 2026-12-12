@@ -49,6 +49,20 @@ export fn is_file(path: str) -> bool uses file.read {
     }
 }
 
+# What is wrong with an output that is not a file at path: a link out of the project, or nothing.
+export fn not_written(path: str, o: str) -> str uses file.read {
+    match fs.info(path) {
+        case err(e) {
+            if e == "link outside the scope" {
+                return "output " + o + " is a link out of the project";
+            }
+        }
+        case ok(_) {
+        }
+    }
+    return "output not written: " + o;
+}
+
 # Runs a shell script with arguments, in dir, with only PATH set.
 export fn sh(script: str, arguments: list[str], path_var: str, dir: str) -> result[process.Output]
     uses file.read, process("sh") {
@@ -176,6 +190,7 @@ export fn write_whole(path: str, b: bytes, tmp_suffix: str) -> result[void]
     uses file.write, file.delete {
     let tmp = path + ".tmp" + tmp_suffix;
     try fs.write_bytes(tmp, b);
+    try fs.set_mode(tmp, "600");
     remove_file(path);
     return fs.rename(tmp, path);
 }
@@ -249,7 +264,7 @@ export fn read_manifest(root: str, fp: str) -> option.Option[list[fingerprint.Ou
     }
 }
 
-# Writes cached outputs back into the project, byte for byte, with their executable bits;
+# Writes cached outputs back into the project, byte for byte, with their permissions;
 # err when a stored content is gone or damaged.
 export fn restore(root: str, outs: list[fingerprint.OutHash]) -> result[void]
     uses file.read, file.write, file.delete {
@@ -258,23 +273,23 @@ export fn restore(root: str, outs: list[fingerprint.OutHash]) -> result[void]
         if fingerprint.sha_bytes(b) != o.hash {
             return err("damaged cache entry for " + o.path);
         }
-        try put_file(root + o.path, b, o.exec);
+        try put_file(root + o.path, b, o.mode);
     }
     return ok();
 }
 
-# Writes a file whole, with its directories and its executable bit.
-export fn put_file(path: str, b: bytes, exec: bool) -> result[void] uses file.write, file.delete {
+# Writes a file whole, with its directories and its permission bits.
+export fn put_file(path: str, b: bytes, mode: str) -> result[void] uses file.write, file.delete {
     try fs.make_dir(paths.dir(path));
     remove_file(path);
     try fs.write_bytes(path, b);
-    return fs.set_executable(path, exec);
+    return fs.set_mode(path, mode);
 }
 
-# Copies a file, its executable bit included.
+# Copies a file, its permission bits included.
 export fn copy_file(from: str, to: str) -> result[void] uses file.read, file.write, file.delete {
     let b = try fs.read_bytes(from);
-    return put_file(to, b, try fs.executable(from));
+    return put_file(to, b, try fs.mode(from));
 }
 
 # The working directory argument for the project.

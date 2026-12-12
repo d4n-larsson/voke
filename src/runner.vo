@@ -163,7 +163,7 @@ fn collect_sandbox(job: Job) -> result[void] uses file.read, file.write, file.de
     }
     for o in job.outputs {
         if not store.is_file(base + o) {
-            return err("output not written: " + o);
+            return err(store.not_written(base + o, o));
         }
     }
     for o in job.outputs {
@@ -185,7 +185,7 @@ fn gather(job: Job, res: JobResult) -> result[void] uses file.read, file.write, 
         push(res.outs, new fingerprint.OutHash {
             path: o,
             hash: h,
-            exec: value_or(fs.executable(job.root + o), false)
+            mode: value_or(fs.mode(job.root + o), "644")
         });
     }
     if job.depfile != "" {
@@ -204,7 +204,7 @@ fn finish_run(job: Job, res: JobResult) -> result[void] uses file.read, file.wri
     } else {
         for o in job.outputs {
             if not store.is_file(job.root + o) {
-                return err("output not written: " + o);
+                return err(store.not_written(job.root + o, o));
             }
         }
     }

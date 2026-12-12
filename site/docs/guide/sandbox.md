@@ -17,7 +17,7 @@ rule bundle {
 ## What the command sees
 
 - A directory under `.voke/sandbox/`, created fresh, holding copies of its declared inputs at their
-  project paths, and of its program if that is a file in the project, with their executable bits.
+  project paths, and of its program if that is a file in the project, with their permissions.
   Nothing else is there except the empty directories of its outputs.
 - Only the variables named in `env`. There is no `PATH` unless it is named; a program found along `PATH`
   is given to the command by its full path, so `run` still works without one.
@@ -26,7 +26,7 @@ rule bundle {
 
 - A file the command created that is not a declared output fails the step with `undeclared output: P`.
 - A declared output it did not write fails it with `output not written: P`.
-- Otherwise voke copies the declared outputs back into the project, with their executable bits, and
+- Otherwise voke copies the declared outputs back into the project, with their permissions, and
   removes the directory.
 
 ```console

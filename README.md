@@ -37,7 +37,7 @@ $ voke build --explain
 voke: 3 ran, 0 restored, 1 up to date
 ```
 
-voke has a small declarative build file (`Vokefile`) with no implicit expansion, checked whole before anything runs. Steps are decided by SHA-256 fingerprints, with early cutoff and a cache that restores outputs with their executable bits. Commands run in parallel under `-j` and named pools, and each command's output comes as one block, with a live status line on a terminal. Make-style depfiles add discovered inputs, and steps can run sandboxed. A build survives `kill -9`. There is JSON output, a Graphviz graph and a Chrome trace. One executable, Linux only.
+voke has a small declarative build file (`Vokefile`) with no implicit expansion, checked whole before anything runs. Steps are decided by SHA-256 fingerprints, with early cutoff and a cache that restores outputs with their permissions. Commands run in parallel under `-j` and named pools, and each command's output comes as one block, with a live status line on a terminal. Make-style depfiles add discovered inputs, and steps can run sandboxed. A build survives `kill -9`. There is JSON output, a Graphviz graph and a Chrome trace. One executable, Linux only.
 
 The documentation is at <https://d4n-larsson.github.io/voke/>. It has a getting-started section, a guide to the build file and to how voke decides and runs, and the reference.
 
@@ -62,7 +62,7 @@ curl -fLO https://github.com/d4n-larsson/voke/releases/latest/download/voke-linu
 install -m 755 voke-linux-x86_64 ~/.local/bin/voke
 ```
 
-To build from source you need Linux and the [vo toolchain](https://d4n-larsson.github.io/volang/start/install/), 0.25.2 or later.
+To build from source you need Linux and the [vo toolchain](https://d4n-larsson.github.io/volang/start/install/), 0.26.0 or later.
 
 ```sh
 make                       # builds ./voke: one executable, no runtime needed
@@ -106,7 +106,7 @@ make site-serve    # the site at http://127.0.0.1:8000 while you edit
 
 `VO=/path/to/vo make` uses a vo that is not on the `PATH`. `.github/workflows/pages.yml` publishes the site on every push to `main` (one-time setup: Settings → Pages → Source: GitHub Actions).
 
-`vo test src/main.vo` runs about 90 tests. The unit tests sit beside the code: properties for the depfile round trip, the scheduler on a simulated clock, and the fingerprint, plus every build-file error through the parser and checker. The acceptance tests cover every reason, the cache with executable bits, early cutoff, discovered inputs, the sandbox, `-j` and pools, a slow step beside a fast chain, output blocks, failures with and without `-k`, `kill -9` in the middle of a build, the graph, the profile, and a load test of 2,000 copy steps and a join. That last one builds from scratch in about 1 s, again with nothing changed in about 0.15 s, and after one source changed in about 0.2 s.
+`vo test src/main.vo` runs about 90 tests. The unit tests sit beside the code: properties for the depfile round trip, the scheduler on a simulated clock, and the fingerprint, plus every build-file error through the parser and checker. The acceptance tests cover every reason, the cache with permissions, early cutoff, discovered inputs, the sandbox, `-j` and pools, a slow step beside a fast chain, output blocks, failures with and without `-k`, `kill -9` in the middle of a build, the graph, the profile, and a load test of 2,000 copy steps and a join. That last one builds from scratch in about 1 s, again with nothing changed in about 0.15 s, and after one source changed in about 0.2 s.
 
 ## Status
 

@@ -11,7 +11,8 @@ export record FileHash {
 export record OutHash {
     path: str;
     hash: str;
-    exec: bool;
+    # Its permission bits, three octal digits as chmod takes them.
+    mode: str;
 }
 
 export record EnvVal {
@@ -209,7 +210,7 @@ fn entry_of(o: Observed, outs: list[str]) -> Entry {
     return new Entry {
         name: "s",
         obs: o,
-        outs: map(outs, fn(h) => new OutHash { path: "out", hash: h, exec: false })
+        outs: map(outs, fn(h) => new OutHash { path: "out", hash: h, mode: "644" })
     };
 }
 

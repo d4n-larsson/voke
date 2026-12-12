@@ -236,6 +236,7 @@ store.vo:hash_file uses file.read
 store.vo:is_file uses file.read
 store.vo:load uses file.read, file.write, file.delete
 store.vo:load_stamps uses file.read
+store.vo:not_written uses file.read
 store.vo:parse_entries pure
 store.vo:put_file uses file.write, file.delete
 store.vo:read_last uses file.read
@@ -271,6 +272,7 @@ syntax.vo:suggest pure
 syntax.vo:tidy pure
 tests/decisions.vo:chain uses file.read, file.write, process("sh")
 tests/decisions.vo:test "cache: an input changed and changed back is restored, not run, with its executable bit" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "cache: an output is restored, and copied out of a sandbox, with its permissions" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "early cutoff: a step whose input is rebuilt with the same bytes stays up to date" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "output: --max-output keeps the head and tail of a command's output and says how much was cut" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "output: every JSON line voke writes has the schema version v 1" uses file.read("tmp/"), file.write("tmp/"), process("sh")
@@ -331,6 +333,7 @@ tests/harness.vo:voke_env uses file.read, process("sh")
 tests/harness.vo:voke_timed uses file.read, process("sh")
 tests/isolation.vo:test "discovered inputs: a changed header reruns the step, a path outside the project is ignored" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "discovered inputs: a generated file the step does not depend on fails it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/isolation.vo:test "outputs: an output that is a link out of the project fails its step, without a crash" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "sandbox: a program found through a relative PATH entry runs" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "sandbox: declared outputs come back, reading an undeclared file or leaving one fails, only env names are set" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:count_files uses file.read

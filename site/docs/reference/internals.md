@@ -60,7 +60,7 @@ cache. The loop records the result, prints the step's block in one write, and re
 - **Acceptance tests** in `src/tests/`, which cannot import voke's code: each writes a project under
   `tmp/`, runs the built `./voke` in it through `sh`, and checks its exit status, output, `--json` lines
   and the files it leaves. Commands there use only `sh`, `cat`, `cp`, `printf`, `sleep`, `date` and
-  `mkdir`. They cover every reason, the cache with executable bits, early cutoff, discovered inputs, the
+  `mkdir`. They cover every reason, the cache with permissions, early cutoff, discovered inputs, the
   sandbox, `-j` and pools (the commands count each other with `mkdir`), a slow step beside a fast chain,
   output blocks, failures with and without `-k`, `kill -9` in the middle of a build, the graph, the
   profile, and a load test: 2,000 copy steps and a join.

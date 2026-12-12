@@ -98,7 +98,7 @@ voke: 0 ran, 3 restored, 1 up to date
 ```
 
 Results are kept by fingerprint, so going back to an earlier input writes the earlier outputs back, byte
-for byte and with their executable bit, without running anything.
+for byte and with their permissions, without running anything.
 ///
 
 /// tab | As JSON

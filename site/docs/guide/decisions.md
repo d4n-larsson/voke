@@ -35,7 +35,7 @@ Only a comment in `src/net.h` changed. The objects came out the same, so nothing
 
 Every successful step's outputs are kept in `.voke/`, by fingerprint. Before running a step, voke
 looks there. When that fingerprint succeeded before, at any earlier time in this project, it writes the
-outputs back, byte for byte and with the same executable bit, instead of running the command. The step is
+outputs back, byte for byte and with the same permissions, instead of running the command. The step is
 *restored*:
 
 ```console
