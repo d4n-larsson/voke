@@ -26,7 +26,7 @@ parse anything), and the commands in your build files need whatever programs the
 On other architectures, or to change voke, build it. You need:
 
 - Linux (x86-64, ARM64 or RISC-V 64, wherever vo runs).
-- The vo toolchain, 0.25.0 or later (see [installing vo](https://d4n-larsson.github.io/volang/start/install/)).
+- The vo toolchain, 0.25.2 or later (see [installing vo](https://d4n-larsson.github.io/volang/start/install/)).
 
 ```console
 $ git clone https://github.com/d4n-larsson/voke.git

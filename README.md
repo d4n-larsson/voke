@@ -62,7 +62,7 @@ curl -fLO https://github.com/d4n-larsson/voke/releases/latest/download/voke-linu
 install -m 755 voke-linux-x86_64 ~/.local/bin/voke
 ```
 
-To build from source you need Linux and the [vo toolchain](https://d4n-larsson.github.io/volang/start/install/), 0.25.0 or later.
+To build from source you need Linux and the [vo toolchain](https://d4n-larsson.github.io/volang/start/install/), 0.25.2 or later.
 
 ```sh
 make                       # builds ./voke: one executable, no runtime needed
