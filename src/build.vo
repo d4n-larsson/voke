@@ -4,6 +4,7 @@ import report;
 import runner;
 import sched;
 import std.terminal;
+import std.text;
 import std.workers;
 import steps;
 import store;
@@ -132,7 +133,7 @@ fn index_in(xs: list[str], x: str) -> int {
 fn job_for(r: Run, i: int, slot: int) -> runner.Job uses file.read, env {
     let inst = r.ctx.g.insts[i];
     let argv = slice(inst.run, 0, len(inst.run));
-    if inst.sandbox {
+    if inst.sandbox and not text.contains(argv[0], "/") {
         set argv[0] = r.decisions[i].obs.tool.path;
     }
     return new runner.Job {

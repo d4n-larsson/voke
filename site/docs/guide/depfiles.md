@@ -34,7 +34,7 @@ $ voke build --explain
 
 - One or more rules, `TARGETS: DEPS`.
 - A line ending in `\` continues on the next.
-- `\ ` is a space inside a path, and `$$` is `$`.
+- `\ ` is a space inside a path, `\#` is `#` (as gcc writes it), and `$$` is `$`.
 - Paths outside the project are ignored: absolute ones not under the project's directory, and ones that
   leave it with `..`. System headers are not tracked.
 

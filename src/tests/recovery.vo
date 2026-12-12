@@ -171,3 +171,19 @@ test "load: built again with one source changed runs exactly two commands"
     expect_eq(harness.statuses(out.stdout)["join"], "ran");
     expect(text.contains(harness.get("load", "all.txt"), "1233\nchanged\n1235\n"));
 }
+
+test "log: a line cut inside a UTF-8 character is dropped like any cut line"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule a {\n    out = [\"ü.out\"]\n    run = [\"sh\", \"-c\", \"echo x > ü.out\"]\n}\nrule all {\n    in = [\"ü.out\"]\n}\n";
+    harness.fresh("utf8cut", [["Vokefile", src]]);
+    expect_eq(harness.voke("utf8cut", "build").code, 0);
+    let _ = harness.sh_in(
+        "utf8cut",
+        [],
+        "n=$(grep -bo ü .voke/log | tail -n 1 | cut -d: -f1); truncate -s $((n + 1)) .voke/log"
+    );
+    let out = harness.voke("utf8cut", "build --json");
+    expect_eq(out.code, 0);
+    expect_eq(harness.statuses(out.stdout)["a"], "restored");
+    expect_eq(harness.statuses(harness.voke("utf8cut", "build --json").stdout)["a"], "uptodate");
+}

@@ -114,3 +114,17 @@ test "failure: with -k independent steps run and dependents are skipped"
         "voke: FAILED: 1 failed, 2 skipped, 0 ran, 0 restored, 3 up to date\n"
     ));
 }
+
+test "cache: steps storing the same content at the same moment all succeed"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    var src = "";
+    let names = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    for n in names {
+        set src = src + "rule " + n + " {\n    in = [\"src\"]\n    out = [\"" + n + "\"]\n    run = [\"sh\", \"-c\", \"cat src > " + n + "\"]\n}\n";
+    }
+    harness.fresh("samecontent", [["Vokefile", src], ["src", "0\n"]]);
+    for i in 1..11 {
+        harness.put("samecontent", "src", format("{}\n", i));
+        expect_eq(harness.voke("samecontent", "build -j 8 a b c d e f g h").code, 0);
+    }
+}

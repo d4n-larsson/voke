@@ -112,6 +112,20 @@ export fn glob_root(pattern: str) -> str {
     return join(out, "/");
 }
 
+# The project file a program names, or "" when it names none: a name without `/` is looked up on
+# PATH, and an absolute one or one that climbs out is outside the project.
+#     program_file("./gen") is "gen"
+#     program_file("tools/../gen.sh") is "gen.sh"
+#     program_file("cc") is ""
+#     program_file("/usr/bin/cc") is ""
+#     program_file("../x/gen") is ""
+export fn program_file(p: str) -> str {
+    if not text.contains(p, "/") or text.starts_with(p, "/") {
+        return "";
+    }
+    return project_path(p, "");
+}
+
 # A depfile path as a project path: `.` and `..` resolved, an absolute path under root made
 # relative; "" for a path outside the project.
 #     project_path("/p/src/a.h", "/p") is "src/a.h"

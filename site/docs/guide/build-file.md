@@ -95,8 +95,8 @@ Three shapes of rule:
 - **`run` and no `out`**: a step that runs every time it is needed: tests, deploys.
 - **neither**: an alias for its `in`, such as `rule all { in = outputs("link") }`.
 
-A rule with `out` must have `run`. Paths in `in`, `out` and `depfile` are relative to the project,
-written without `./`, `..` segments or a leading `/`.
+A rule with `out` must have `run`. Paths in `in`, `out` and `depfile`, and `glob` patterns, are relative
+to the project, written without `./`, `..` segments or a leading `/`, and never under `.voke/`.
 
 ### The command
 
@@ -111,8 +111,8 @@ rule stamp {
 }
 ```
 
-The program, `run`'s first element, is found as a shell would find it: a name with a `/` is a file in the
-project, any other name is looked up along `PATH`. When the program is an output of a rule, that rule runs
+The program, `run`'s first element, is found as a shell would find it: a name with a `/` is a file (`./gen` is
+the project file `gen`, `/usr/bin/cc` a file outside the project), any other name is looked up along `PATH`. When the program is an output of a rule, that rule runs
 first, so a build can build its own tools:
 
 ```voke

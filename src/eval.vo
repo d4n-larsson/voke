@@ -27,6 +27,7 @@ export record Program {
     insts: list[Inst];
     pools: map[str, int];
     globbed: list[str];
+    rules: list[str];
 }
 
 record Ctx[E: effects] {
@@ -73,6 +74,13 @@ fn call[E: effects](
 ) -> result[Value, syntax.Diag] uses E {
     match name {
         case "glob" {
+            if not paths.valid(arg) {
+                return err(syntax.diag(
+                    pos,
+                    "path",
+                    "bad pattern: \"" + arg + "\" (patterns are relative to the project, without ./ or ..)"
+                ));
+            }
             let all_found = ctx.glob(arg);
             for p in all_found {
                 push(ctx.prog.globbed, p);
@@ -163,6 +171,13 @@ fn check_paths(ps: list[str], pos: syntax.Pos) -> result[void, syntax.Diag] {
                 pos,
                 "path",
                 "bad path: \"" + p + "\" (paths are relative to the project, without ./ or ..)"
+            ));
+        }
+        if paths.is_state(p) {
+            return err(syntax.diag(
+                pos,
+                "path",
+                "bad path: \"" + p + "\" (.voke/ is voke's own state)"
             ));
         }
     }
@@ -295,6 +310,7 @@ fn eval_rule[E: effects](
     seen: map[str, bool],
     errs: list[syntax.Diag]
 ) uses E {
+    push(ctx.prog.rules, r.name);
     var elems = [""];
     for e in r.loop_expr {
         match eval_expr(ctx, new map[str, Value], e) {
@@ -335,7 +351,7 @@ export fn evaluate[E: effects](
         rule_outs: new map[str, list[str]],
         glob: glob,
         excluded: excluded,
-        prog: new Program { insts: [], pools: new map[str, int], globbed: [] }
+        prog: new Program { insts: [], pools: new map[str, int], globbed: [], rules: [] }
     };
     let seen = new map[str, bool];
     let errs = new list[syntax.Diag];

@@ -270,3 +270,13 @@ test "help: voke help, --help and -h print the agents page"
         expect_eq(out.stdout, page);
     }
 }
+
+test "error: a path under .voke/ and a glob pattern with ./ or .. are path errors"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let state = "rule r {\n    run = [\"true\"]\n    out = [\".voke/log\"]\n}\n";
+    expect_error("err_path_state", state, "3:5", [".voke/log", "voke's own state"]);
+    let up = "rule r for f in glob(\"../*\") {\n    run = [\"true\"]\n}\n";
+    expect_error("err_glob_up", up, "1:17", ["../*"]);
+    let dot = "rule r for f in glob(\"./**\") {\n    run = [\"true\"]\n}\n";
+    expect_error("err_glob_dot", dot, "1:17", ["./**"]);
+}

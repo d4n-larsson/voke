@@ -59,3 +59,13 @@ test "sandbox: declared outputs come back, reading an undeclared file or leaving
     expect_eq(harness.step_field(out.stdout, "vars", "stdout"), "FOO=foo\u{0}");
     expect(not harness.exists("sandbox", ".voke/sandbox/1"));
 }
+
+test "sandbox: a program found through a relative PATH entry runs"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule a {\n    out = [\"a.txt\"]\n    run = [\"hello\", \"a.txt\"]\n    sandbox = true\n}\nrule all {\n    in = [\"a.txt\"]\n}\n";
+    harness.fresh("relpath", [["Vokefile", src], ["mybin/hello", "#!/bin/sh\necho hi > \"$1\"\n"]]);
+    let _ = harness.sh_in("relpath", [], "chmod +x mybin/hello");
+    let out = harness.sh_in("relpath", [], "PATH=mybin:$PATH exec ../../voke build");
+    expect_eq(out.code, 0);
+    expect_eq(harness.get("relpath", "a.txt"), "hi\n");
+}

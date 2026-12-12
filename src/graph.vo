@@ -1,6 +1,6 @@
 import eval;
+import paths;
 import std.option;
-import std.text;
 import syntax;
 
 export record Graph {
@@ -37,11 +37,12 @@ fn index(prog: eval.Program, errs: list[syntax.Diag]) -> Graph {
         deps: [],
         pools: prog.pools
     };
+    # A rule is a target even with no instances: a loop over an empty list builds nothing.
+    for r in prog.rules {
+        set g.by_rule[r] = new list[int];
+    }
     for i, inst in prog.insts {
         set g.by_name[inst.name] = i;
-        if not has(g.by_rule, inst.rule) {
-            set g.by_rule[inst.rule] = new list[int];
-        }
         push(g.by_rule[inst.rule], i);
         for o in inst.outputs {
             if has(g.maker, o) {
@@ -65,8 +66,11 @@ fn link(g: Graph) {
         for p in inst.inputs {
             add_dep(ds, maker_of(g, p));
         }
-        if len(inst.run) > 0 and text.contains(inst.run[0], "/") {
-            add_dep(ds, maker_of(g, inst.run[0]));
+        if len(inst.run) > 0 {
+            let f = paths.program_file(inst.run[0]);
+            if f != "" {
+                add_dep(ds, maker_of(g, f));
+            }
         }
         push(g.deps, ds);
     }
@@ -151,9 +155,9 @@ export fn build[E: effects](
     return linked(g, errs);
 }
 
-fn first_where[E: effects](paths: list[str], exists: fn(str) -> bool uses E) -> option.Option[str]
+fn first_where[E: effects](ps: list[str], exists: fn(str) -> bool uses E) -> option.Option[str]
     uses E {
-    for p in paths {
+    for p in ps {
         if not exists(p) {
             return option.Option.some(p);
         }

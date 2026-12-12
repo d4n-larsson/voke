@@ -283,3 +283,23 @@ test "tool: a program named by a path outside the project is hashed, and a chang
     expect_eq(harness.statuses(harness.sh_in("outtool", [], build).stdout)["a"], "ran");
     expect_eq(harness.get("outtool", "p/a.out"), "v2");
 }
+
+test "tool: a program named ./gen is the project file gen, so the rule that makes it runs first"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule gen {\n    in = [\"gen.src\"]\n    out = [\"gen\"]\n    run = [\"sh\", \"-c\", \"cp gen.src gen && chmod +x gen\"]\n}\nrule use {\n    out = [\"out.txt\"]\n    run = [\"./gen\"]\n}\nrule all {\n    in = [\"out.txt\"]\n}\n";
+    harness.fresh("dotgen", [["Vokefile", src], ["gen.src", "#!/bin/sh\necho v1 > out.txt\n"]]);
+    expect_eq(harness.voke("dotgen", "build").code, 0);
+    expect_eq(harness.get("dotgen", "out.txt"), "v1\n");
+    harness.put("dotgen", "gen.src", "#!/bin/sh\necho v2 > out.txt\n");
+    let again = harness.voke("dotgen", "build --json");
+    expect_eq(harness.reasons(again.stdout, "use"), ["tool changed: gen"]);
+    expect_eq(harness.get("dotgen", "out.txt"), "v2\n");
+}
+
+test "targets: a loop rule over an empty list is a target that builds nothing"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule test for f in glob(\"tests/*\") {\n    run = [\"true\", f]\n}\nrule all for f in [] {\n    run = [\"true\"]\n}\n";
+    harness.fresh("emptyloop", [["Vokefile", src]]);
+    expect_eq(harness.voke("emptyloop", "build test").code, 0);
+    expect_eq(harness.voke("emptyloop", "build").code, 0);
+}

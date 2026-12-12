@@ -114,6 +114,7 @@ paths.vo:dir pure
 paths.vo:glob_match pure
 paths.vo:glob_root pure
 paths.vo:is_state pure
+paths.vo:program_file pure
 paths.vo:project_path pure
 paths.vo:seg_match pure
 paths.vo:segs_match pure
@@ -241,6 +242,7 @@ store.vo:save_stamps uses file.write, file.delete
 store.vo:sh uses file.read, process("sh")
 store.vo:stamped_hash uses file.read
 store.vo:store_blob uses file.read, file.write, file.delete
+store.vo:utf8_lines pure
 store.vo:write_manifest uses file.write, file.delete
 store.vo:write_whole uses file.write, file.delete
 syntax.vo:advance pure
@@ -271,8 +273,10 @@ tests/decisions.vo:test "overrides: a changed value reruns the step as rule chan
 tests/decisions.vo:test "reasons: in --json each reason is an object with its kind and the path or name it is about" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "reasons: new, no outputs, input changed and input will be rebuilt through --json, -n and --explain" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "reasons: rule changed, env changed, tool changed, output missing and output modified" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "targets: a loop rule over an empty list is a target that builds nothing" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "timestamps: a file is hashed again when its time or size changed, and not read while both stay" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "tool and env: a changed project tool and a changed, set and unset env value rerun the step" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "tool: a program named ./gen is the project file gen, so the rule that makes it runs first" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "tool: a program named by a path outside the project is hashed, and a change to it reruns the step" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:error_events pure
 tests/errors.vo:expect_error uses file.read, file.write, process("sh")
@@ -282,6 +286,7 @@ tests/errors.vo:test "error: a cycle is reported at the rule of a step in it" us
 tests/errors.vo:test "error: a likely meant name is suggested, in the text and as the JSON suggestion" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a name defined twice is reported at the second definition" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a name used before it is defined is reported at the name" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a path under .voke/ and a glob pattern with ./ or .. are path errors" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a syntax error is reported at the offending token" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a value of the wrong type is reported at the expression" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: an input that no rule makes and is not on disk is reported at the in field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
@@ -317,6 +322,7 @@ tests/harness.vo:voke_env uses file.read, process("sh")
 tests/harness.vo:voke_timed uses file.read, process("sh")
 tests/isolation.vo:test "discovered inputs: a changed header reruns the step, a path outside the project is ignored" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "discovered inputs: a generated file the step does not depend on fails it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/isolation.vo:test "sandbox: a program found through a relative PATH entry runs" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "sandbox: declared outputs come back, reading an undeclared file or leaving one fails, only env names are set" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:count_files uses file.read
 tests/parallel.vo:max_count uses file.read
@@ -324,6 +330,7 @@ tests/parallel.vo:none_started_after uses file.read
 tests/parallel.vo:probe_project uses file.read, file.write, process("sh")
 tests/parallel.vo:test "-j: at most N commands run at once, and N do" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "a slow step does not hold back a chain of fast ones beside it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:test "cache: steps storing the same content at the same moment all succeed" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "failure: with -k independent steps run and dependents are skipped" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "failure: without -k nothing new starts after a step fails; exit 1 and the summary say so" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "output blocks: two commands printing line by line never interleave" uses file.read("tmp/"), file.write("tmp/"), process("sh")
@@ -339,6 +346,7 @@ tests/recovery.vo:test "kill -9 in the middle of a build: the next build ends as
 tests/recovery.vo:test "load: 2,000 copy steps and a join build from scratch with -j 8" uses console, file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/recovery.vo:test "load: built again with nothing changed in under 5 s" uses console, file.read("tmp/"), process("sh")
 tests/recovery.vo:test "load: built again with one source changed runs exactly two commands" uses console, file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/recovery.vo:test "log: a line cut inside a UTF-8 character is dropped like any cut line" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/recovery.vo:test "profile: --profile writes one complete event per command, in slots that never overlap" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 typecheck.vo:call_type pure
 typecheck.vo:check pure

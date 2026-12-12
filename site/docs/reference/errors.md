@@ -14,7 +14,8 @@ status 3. With `--json` each error is a [JSON line](output.md#errors) on stdout 
 | an unknown field, a field given twice, `out` without `run` | `field` | the field | the field's name |
 | `sandbox = true` together with `depfile` | `field` | the `depfile` field | `depfile` |
 | an undeclared pool | `undefined` | the `pool` field | `undefined pool` |
-| a bad path in `in`, `out` or `depfile` | `path` | the field | the path |
+| a bad path in `in`, `out` or `depfile`, or one under `.voke/` | `path` | the field | the path |
+| a `glob` pattern with `./`, `..` or a leading `/` | `path` | the call | the pattern |
 | two instances with the same output | `duplicate-output` | the second one's `out` | `P` and both instance names |
 | an input that no rule makes and that is not a file on disk | `missing-input` | the `in` field | `no rule makes P` |
 | a cycle | `cycle` | the rule of one step in it | `cycle: A -> B -> ... -> A` (instance names) |

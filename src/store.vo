@@ -96,6 +96,25 @@ fn rewrite_log(root: str, entries: map[str, fingerprint.Entry]) -> result[void]
     return fs.rename(root + tmp_log_name, root + log_name);
 }
 
+# The lines of b that are UTF-8, each ending in a newline: a line cut inside a character is left out.
+fn utf8_lines(b: bytes) -> str {
+    let out = new list[str];
+    var start = 0;
+    for i in 0..len(b) {
+        if b[i] == 10 {
+            match bytes.to_text(slice(b, start, i)) {
+                case ok(line) {
+                    push(out, line + "\n");
+                }
+                case err(_) {
+                }
+            }
+            set start = i + 1;
+        }
+    }
+    return join(out, "");
+}
+
 # The last success of each step, by instance name. A log cut short by a kill, or grown long, is
 # rewritten.
 export fn load(root: str, writable: bool) -> result[map[str, fingerprint.Entry]]
@@ -110,10 +129,21 @@ export fn load(root: str, writable: bool) -> result[map[str, fingerprint.Entry]]
     if not is_file(root + log_name) {
         return ok(new map[str, fingerprint.Entry]);
     }
-    let src = try read_file(root + log_name);
+    let raw = try fs.read_bytes(root + log_name);
+    var src = "";
+    var damaged = false;
+    match bytes.to_text(raw) {
+        case ok(s) {
+            set src = s;
+        }
+        case err(_) {
+            set src = utf8_lines(raw);
+            set damaged = true;
+        }
+    }
     let entries = parse_entries(src);
     let lines = len(split(src, "\n"));
-    if writable and ((src != "" and not text.ends_with(src, "\n")) or lines > 2 * len(entries) + 100) {
+    if writable and (damaged or (src != "" and not text.ends_with(src, "\n")) or lines > 2 * len(entries) + 100) {
         try rewrite_log(root, entries);
     }
     return ok(entries);
@@ -157,10 +187,23 @@ fn blob_path(root: str, hash: str) -> str {
 # Keeps the content of a file in the cache.
 export fn store_blob(root: str, hash: str, b: bytes, tmp_suffix: str) -> result[void]
     uses file.read, file.write, file.delete {
-    if is_file(blob_path(root, hash)) {
+    let path = blob_path(root, hash);
+    if is_file(path) {
         return ok();
     }
-    return write_whole(blob_path(root, hash), b, tmp_suffix);
+    match write_whole(path, b, tmp_suffix) {
+        case ok() {
+            return ok();
+        }
+        case err(e) {
+            # Another step stored the same content meanwhile.
+            if is_file(path) {
+                remove_file(path + ".tmp" + tmp_suffix);
+                return ok();
+            }
+            return err(e);
+        }
+    }
 }
 
 record Manifest {

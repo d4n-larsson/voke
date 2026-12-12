@@ -78,7 +78,7 @@ name at `line`:`col`; for a missing input or an unknown target it is a path or t
 | `duplicate` | 3 | a name, rule, pool or instance defined twice |
 | `type` | 3 | a value of the wrong type: `+` of a string and a list, a list where a string goes, ... |
 | `field` | 3 | an unknown field, one given twice, `out` without `run`, an empty `run`, `depfile` with `sandbox` |
-| `path` | 3 | a path with `./`, `..` or a leading `/` |
+| `path` | 3 | a path or glob pattern with `./`, `..` or a leading `/`, or a path under `.voke/` |
 | `duplicate-output` | 3 | two steps make one file |
 | `missing-input` | 3 | an input that no rule makes and is not on disk |
 | `cycle` | 3 | steps that need each other; the message names them |
@@ -162,7 +162,8 @@ term      = STRING | "true" | "false" | "[" [ expr { "," expr } [ "," ] ] "]"
   `["sh", "-c", ...]`), `env` (list of variable names passed through), `depfile` (string), `pool`
   (string, a `pool NAME = N` declared earlier), `sandbox` (bool). `out` needs `run`. A rule with
   neither is an alias for its `in`.
-- Paths are relative to the project, without `./`, `..` or a leading `/`.
+- Paths and glob patterns are relative to the project, without `./`, `..` or a leading `/`, and
+  never under `.voke/`.
 - A command gets `PATH`, `HOME` and its `env` variables, nothing else, and runs in the project
   directory.
 

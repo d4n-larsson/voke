@@ -33,12 +33,12 @@ fn backslashes(r: Reader) {
     if r.i < len(r.cs) {
         set c = r.cs[r.i];
     }
-    if c == " " or c == "\n" {
+    if c == " " or c == "#" or c == "\n" {
         add(r, text.repeat("\\", k / 2));
         if k % 2 == 1 {
             set r.i = r.i + 1;
-            if c == " " {
-                add(r, " ");
+            if c != "\n" {
+                add(r, c);
             } else {
                 end_word(r);
             }
@@ -76,7 +76,7 @@ fn step(r: Reader) {
 }
 
 # The dependencies of every rule of a Make-style depfile, in order: `\` at a line end continues
-# the line, `\ ` is a space in a path, `$$` is `$`.
+# the line, `\ ` is a space in a path, `\#` a `#` (as gcc writes it), `$$` is `$`.
 #     parse("a.o: a.c b\\ c.h \\\n  d.h\n") is ["a.c", "b c.h", "d.h"]
 export fn parse(src: str) -> list[str] {
     let r = new Reader {
@@ -102,8 +102,8 @@ export fn escape(p: str) -> str {
     for c in p {
         if c == "\\" {
             set bs = bs + 1;
-        } else if c == " " {
-            set out = out + text.repeat("\\", 2 * bs) + "\\ ";
+        } else if c == " " or c == "#" {
+            set out = out + text.repeat("\\", 2 * bs) + "\\" + c;
             set bs = 0;
         } else if c == "$" {
             set out = out + text.repeat("\\", bs) + "$$";
@@ -138,4 +138,5 @@ test "depfile continuations, several rules and tabs" {
     expect_eq(parse("a.o: a.c \\\n\tb.h\nc.o d.o : c.h\n"), ["a.c", "b.h", "c.h"]);
     expect_eq(parse("a.o: a.c \\\r\n b.h\r\n"), ["a.c", "b.h"]);
     expect_eq(parse("x: p\\q $$HOME"), ["p\\q", "$HOME"]);
+    expect_eq(parse("m.o: m.c h\\#1.h a\\\\\\#b"), ["m.c", "h#1.h", "a\\#b"]);
 }

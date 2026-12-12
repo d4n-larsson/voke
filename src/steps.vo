@@ -38,7 +38,7 @@ export fn hash_of(ctx: Ctx, p: str) -> str uses file.read {
     return h;
 }
 
-const find_script = "set -f; IFS=:; for d in $PATH; do f=\"${d:-.}/$1\"; if [ -f \"$f\" ] && [ -x \"$f\" ]; then printf %s \"$f\" >&2; exec cat -- \"$f\"; fi; done; exit 127";
+const find_script = "set -f; IFS=:; for d in $PATH; do f=\"${d:-.}/$1\"; if [ -f \"$f\" ] && [ -x \"$f\" ]; then case $f in /*) ;; *) f=\"$PWD/$f\";; esac; printf %s \"$f\" >&2; exec cat -- \"$f\"; fi; done; exit 127";
 
 # A program outside the project, which voke may not read itself, is read by sh.
 const read_script = "printf %s \"$1\" >&2; exec cat -- \"$1\"";
@@ -49,10 +49,11 @@ fn text_of(b: bytes) -> str {
 
 # The program of a step, resolved as a shell would, with the hash of its content.
 export fn tool_of(ctx: Ctx, program: str) -> fingerprint.FileHash uses file.read, process("sh") {
-    let named = text.contains(program, "/");
-    if named and paths.valid(program) {
-        return new fingerprint.FileHash { path: program, hash: hash_of(ctx, program) };
+    let file = paths.program_file(program);
+    if file != "" {
+        return new fingerprint.FileHash { path: file, hash: hash_of(ctx, file) };
     }
+    let named = text.contains(program, "/");
     if has(ctx.tools, program) {
         return ctx.tools[program];
     }
@@ -250,8 +251,8 @@ export fn command_env(inst: eval.Inst) -> list[str] uses env {
 # The files copied into a step's sandbox: its inputs, and its program if that is a project file.
 export fn sandbox_files(ctx: Ctx, inst: eval.Inst) -> list[str] uses file.read {
     let out = slice(inst.inputs, 0, len(inst.inputs));
-    let p = inst.run[0];
-    if text.contains(p, "/") and paths.valid(p) and store.is_file(ctx.root + p) and not any(out, fn(x) => x == p) {
+    let p = paths.program_file(inst.run[0]);
+    if p != "" and store.is_file(ctx.root + p) and not any(out, fn(x) => x == p) {
         push(out, p);
     }
     return out;
