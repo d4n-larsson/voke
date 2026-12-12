@@ -1,6 +1,6 @@
 /// html | div.vo-hero
 
-<p class="vo-hero__meta"><span>VOKE</span><span>0.1</span></p>
+<p class="vo-hero__meta"><span>VOKE</span><span>0.5.1</span></p>
 <p class="vo-hero__kicker">BUILD TOOL / WRITTEN IN VO</p>
 
 //// html | div.vo-hero__grid
