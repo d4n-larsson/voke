@@ -12,7 +12,8 @@ order of importance, and what has been done.
 - `voke build --json` gives one event per step, with each command's stdout and stderr kept apart.
 - The whole graph is checked before anything runs; exit statuses are documented.
 - The sandbox and the undeclared-input check fail loudly instead of passing by luck.
-- A build survives `kill -9`, so an interrupted agent never leaves a broken state.
+- A build survives `kill -9`, so an interrupted agent never leaves a broken state, provided it lets
+  the processes the killed commands started end before building again.
 
 ## Changes
 

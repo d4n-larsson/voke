@@ -19,7 +19,9 @@ $ voke last                               # the last build again, every command'
 - **Content decides, not time.** Writing a file with the same bytes changes nothing, so there is no
   need to touch or clean anything. `rm -rf .voke` is always safe and makes the next build run
   everything once.
-- **Killing voke is safe**, `kill -9` included: the next build finishes as one from scratch would.
+- **Killing voke is safe for its state**, `kill -9` included: the next build finishes as one from
+  scratch would. But a process that a killed command started (a compiler's assembler, anything in the
+  background) can outlive voke and go on writing files; let it end before building again.
 - **Targets** are rule names (all their instances), instance names (`compile:src/a.c`) or output
   paths (`build/app`). The default is the rule `all`; for `voke graph`, every step.
 

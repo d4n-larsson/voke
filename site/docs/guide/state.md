@@ -1,7 +1,9 @@
 # State and crashes
 
 voke keeps its state in `.voke/` in the project, and can be killed at any moment, `kill -9`
-included. The next build then ends in exactly the state a build from scratch would give.
+included, without that state going wrong. The next build then ends in exactly the state a build from
+scratch would give, once no process the killed build started is still writing files
+([below](#processes-that-outlive-a-kill)).
 
 ## What is in `.voke/`
 
@@ -37,6 +39,17 @@ cache). A kill in the middle of the line leaves a line that does not parse, whic
 is rewritten without it. A half-written output either fails its hash check or has no log line at all, so
 voke never takes a step for up to date whose outputs its successful command did not all write.
 
-Commands that were running when voke was killed die with it.
+## Processes that outlive a kill
+
+The command voke started for a step dies with it. A process that command started in turn does not: the
+assembler a compiler driver runs, a server it started, anything it put in the background. Such a process
+can go on writing files after voke is gone. If it writes an output, or an input of another step, after
+the next build has read that file, the build can take a step for up to date with the wrong content, and
+later builds keep that until the file changes again.
+
+So after killing voke, let those processes end, or stop them, before building again. Each command runs
+in a process group of its own, whose id is the command's process id; `ps -eo pid,pgid,args` shows what is
+left. When voke is not killed it does this itself: as each command ends, it kills the rest of that
+command's group.
 
 Only one voke should run in a project at a time.

@@ -159,7 +159,8 @@ bytes, so `link` stays up to date and the rebuild goes no further.
 
     ---
 
-    `kill -9` at any moment leaves a project the next build finishes as a build from scratch would.
+    `kill -9` at any moment leaves a project the next build finishes as a build from scratch would,
+    once the processes the killed commands started have ended.
     [State and crashes](guide/state.md)
 
 ///

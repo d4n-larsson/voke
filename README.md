@@ -37,7 +37,7 @@ $ voke build --explain
 voke: 3 ran, 0 restored, 1 up to date
 ```
 
-voke has a small declarative build file (`Vokefile`) with no implicit expansion, checked whole before anything runs. Steps are decided by SHA-256 fingerprints, with early cutoff and a cache that restores outputs with their permissions. Commands run in parallel under `-j` and named pools, and each command's output comes as one block, with a live status line on a terminal. Make-style depfiles add discovered inputs, and steps can run sandboxed. A build survives `kill -9`. There is JSON output, a Graphviz graph and a Chrome trace. One executable, Linux only.
+voke has a small declarative build file (`Vokefile`) with no implicit expansion, checked whole before anything runs. Steps are decided by SHA-256 fingerprints, with early cutoff and a cache that restores outputs with their permissions. Commands run in parallel under `-j` and named pools, and each command's output comes as one block, with a live status line on a terminal. Make-style depfiles add discovered inputs, and steps can run sandboxed. voke's state survives `kill -9`. There is JSON output, a Graphviz graph and a Chrome trace. One executable, Linux only.
 
 The documentation is at <https://d4n-larsson.github.io/voke/>. It has a getting-started section, a guide to the build file and to how voke decides and runs, and the reference.
 
@@ -50,7 +50,7 @@ The documentation is at <https://d4n-larsson.github.io/voke/>. It has a getting-
 - **Parallel steps.** A step starts the moment its own dependencies are done, never waiting for a batch. `-j` and named pools limit how many run at once. A command's output is printed in one block when it ends.
 - **Discovered inputs.** A rule's `depfile` (as `cc -MMD` writes it) adds discovered inputs. A generated file a step reads without depending on it fails the step, so the build never relies on the order steps happen to run in.
 - **Sandboxed steps.** `sandbox = true` runs a command in a fresh directory holding only its declared inputs, with only the environment variables it names. A file it writes without declaring it fails the step.
-- **Safe to kill.** The cache and the append-only log are written so that `kill -9` at any moment leaves a project the next build finishes exactly as a build from scratch would.
+- **Safe to kill.** The cache and the append-only log are written so that `kill -9` at any moment leaves a project the next build finishes exactly as a build from scratch would, once any process the killed commands started has ended.
 - **Declared effects.** voke is written in vo, so its `main` declares everything it may touch: the console, the clock, the environment, `sh` and files under the directory it runs in. `src/vo.effects` records it for review.
 
 ## Getting started
