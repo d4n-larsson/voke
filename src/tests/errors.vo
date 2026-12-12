@@ -280,3 +280,28 @@ test "error: a path under .voke/ and a glob pattern with ./ or .. are path error
     let dot = "rule r for f in glob(\"./**\") {\n    run = [\"true\"]\n}\n";
     expect_error("err_glob_dot", dot, "1:17", ["./**"]);
 }
+
+test "error: a build file that is not UTF-8 is a syntax error at its first bad byte"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("err_utf8", [["Vokefile", "let a = \"x\"\n"]]);
+    let _ = harness.sh_in("err_utf8", [], "printf 'let b = \"\\377\"\\n' >> Vokefile");
+    let out = harness.voke("err_utf8", "check");
+    expect_eq(out.code, 3);
+    expect_eq(out.stderr, "Vokefile:2:10: error: not UTF-8: a build file is UTF-8 text\n");
+}
+
+test "usage: -f and --profile outside the current directory are usage errors, not crashes"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("outside", [["Vokefile", "rule all {\n    run = [\"true\"]\n}\n"]]);
+    for a in [
+        "check -f ../x/Vokefile",
+        "check -f /etc/passwd",
+        "build --profile ../p.json",
+        "build --profile /proc/nope"
+    ] {
+        let out = harness.voke("outside", a);
+        expect_eq(out.code, 2);
+        expect(text.contains(out.stderr, "must be in the current directory or below it"));
+    }
+    expect_eq(harness.sh_in("outside", [], "exec ../../voke check -f \"$PWD/Vokefile\"").code, 0);
+}

@@ -8,6 +8,7 @@ status 3. With `--json` each error is a [JSON line](output.md#errors) on stdout 
 | Error | Kind | Place | TEXT contains |
 |---|---|---|---|
 | a syntax error | `syntax` | the offending token | `expected` |
+| a build file that is not UTF-8 | `syntax` | the first byte that is not | `not UTF-8` |
 | a name used before it is defined, or not at all | `undefined` | the name | `undefined: NAME` |
 | a name defined twice | `duplicate` | the second definition | `already defined: NAME` |
 | a value of the wrong type (`+` of a string and a list, a list for `depfile`, ...) | `type` | the expression | `type` |
@@ -121,6 +122,6 @@ error: unknown target: nope
 
 The first means the `let` does not exist or its value is not a string. Their kinds are `override`,
 `unknown-target`, `usage` (a bad option or command), `no-build-file` (no `Vokefile` here, or no `-f`
-file), `no-last-build` (`voke last` before any build ended) and `io` (voke could not read or write its own state; exit status 4). A file named `.voke`, the
+file), `no-last-build` (`voke last` before any build ended) and `io` (voke could not read or write its state, the build file or the `--profile` file; exit status 4). A file named `.voke`, the
 build file's name before it was `Vokefile`, is an `io` error too, because it is in the way of the
 state directory `.voke/`: rename it to `Vokefile`.

@@ -17,7 +17,7 @@ export record Opts {
 }
 
 fn value_after(argv: list[str], i: int, flag: str) -> result[str] {
-    if i + 1 >= len(argv) {
+    if i + 1 >= len(argv) or argv[i + 1] == "" {
         return err(flag + " needs a value");
     }
     return ok(argv[i + 1]);
@@ -43,6 +43,21 @@ fn word(o: Opts, a: str) -> result[void] {
         push(o.targets, a);
     }
     return ok();
+}
+
+# The options a command takes.
+fn takes(command: str) -> list[str] {
+    match command {
+        case "build" {
+            return ["-f", "-j", "-k", "-n", "--explain", "--json", "--max-output", "--profile"];
+        }
+        case "help" {
+            return new list[str];
+        }
+        else {
+            return ["-f", "--json"];
+        }
+    }
 }
 
 # The options of a command line; err says what is wrong with it (shown after the usage text).
@@ -75,6 +90,9 @@ export fn parse(argv: list[str]) -> result[Opts] {
     var i = 1;
     while i < len(argv) {
         let a = argv[i];
+        if any(takes("build"), fn(t) => t == a) and not any(takes(o.command), fn(t) => t == a) {
+            return err("voke " + o.command + " does not take " + a);
+        }
         match a {
             case "-f" {
                 set o.file = try value_after(argv, i, a);
@@ -113,6 +131,12 @@ export fn parse(argv: list[str]) -> result[Opts] {
             }
         }
         set i = i + 1;
+    }
+    if len(o.targets) > 0 and o.command != "build" and o.command != "graph" {
+        return err("voke " + o.command + " takes no target, not " + o.targets[0]);
+    }
+    if len(o.overrides) > 0 and (o.command == "last" or o.command == "help") {
+        return err("voke " + o.command + " takes no NAME=VALUE");
     }
     if len(o.targets) == 0 and o.command == "build" {
         push(o.targets, "all");
@@ -159,8 +183,23 @@ test "options, targets and overrides" {
         ["build", "-x"],
         ["make"],
         ["build", "-f"],
-        ["build", "--max-output", "0"]
+        ["build", "--max-output", "0"],
+        ["build", "-f", ""],
+        ["build", "--profile", ""],
+        ["check", "nope"],
+        ["check", "-j", "2"],
+        ["last", "-k"],
+        ["last", "x=1"],
+        ["graph", "--profile", "p.json"],
+        ["help", "--json"]
     ] {
         expect(usage_of(bad));
+    }
+    for good in [
+        ["check", "--json", "x=1"],
+        ["graph", "-f", "Vokefile", "t", "x=1"],
+        ["last", "--json"]
+    ] {
+        expect(not usage_of(good));
     }
 }

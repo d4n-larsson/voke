@@ -4,8 +4,8 @@ Five commands, a handful of options, targets, overrides, and exit statuses that 
 
 ```text
 voke build [OPTIONS] [TARGET...] [NAME=VALUE...]
-voke check [OPTIONS] [NAME=VALUE...]
-voke graph [OPTIONS] [TARGET...] [NAME=VALUE...]
+voke check [-f FILE] [--json] [NAME=VALUE...]
+voke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...]
 voke last [-f FILE] [--json]
 voke help
 ```
@@ -37,7 +37,9 @@ voke runs in the directory that holds the build file (the *project*) and keeps i
 | `--profile FILE` | write a trace of the build to FILE ([format](output.md#profile)) |
 | `NAME=VALUE` | override a top-level `let` ([overrides](../guide/build-file.md#overrides)) |
 
-Options may come anywhere after the command.
+Options may come anywhere after the command. `build` takes them all; `check`, `graph` and `last` take
+`-f` and `--json`, and another option is a usage error. The FILE of `-f` and `--profile` is in the
+directory voke starts in or below it: voke reads and writes nowhere else.
 
 ## Targets
 
@@ -58,7 +60,7 @@ $ voke build build/app test
 | 1 | a step failed |
 | 2 | the command line is wrong: a usage error (a text containing `usage:` on stderr), an unknown target (`error: unknown target: T`), an override of no string `let`, no build file, or (`voke last`) no build yet |
 | 3 | the build file is wrong: one or more [build file errors](errors.md) |
-| 4 | voke could not read or write its own state under `.voke/` |
+| 4 | voke could not read or write a file of its own: its state under `.voke/`, the build file or the `--profile` file |
 
 When errors of more than one kind come together, the lowest of 2, 3 and 4 wins. With `--json` each
 error is also an [`error` line](output.md#errors) with its kind.

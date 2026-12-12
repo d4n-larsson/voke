@@ -61,7 +61,7 @@ The `summary` line is last.
 `--max-output BYTES` keeps at most BYTES of each command's stdout and of its stderr, in text and in
 JSON: the first and last halves, cut at character boundaries, with a line `[voke: N bytes cut]` where
 the middle was. Without it, output is kept whole. Nothing is lost: [`voke last`](#the-last-build)
-has the whole output.
+has the whole output. A byte that is not part of a UTF-8 character is shown as U+FFFD (`�`).
 
 ## The last build
 

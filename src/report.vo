@@ -76,7 +76,10 @@ export fn block(o: Outcome, explain: bool) -> str {
             set head = head + " (restored)";
         }
         case "failed" {
-            set head = head + " FAILED (exit " + str(o.code) + ")";
+            set head = head + " FAILED";
+            if o.code >= 0 {
+                set head = head + " (exit " + str(o.code) + ")";
+            }
         }
         else {
             return "";

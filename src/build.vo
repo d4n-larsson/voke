@@ -257,6 +257,8 @@ fn complete(r: Run, res: runner.JobResult) uses console, file.read, file.write, 
     remove(r.since, i);
     if res.slot >= 0 {
         set r.slot_step[res.slot] = -1;
+    }
+    if res.slot >= 0 and res.end_ms > 0 {
         push(r.spans, new report.Span {
             name: r.ctx.g.insts[i].name,
             start_us: (res.start_ms - r.t0) * 1000,

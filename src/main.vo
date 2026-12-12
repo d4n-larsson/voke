@@ -170,6 +170,30 @@ const help_page = embed("../site/docs/agents.md");
 # A build file from before voke kept its state in .voke/ is named .voke.
 const old_name = "a file .voke is in the way of voke's state directory .voke/: rename it to Vokefile";
 
+fn usage_error(json: bool, u: str) -> int uses console {
+    if json {
+        return fail(true, "", [syntax.nowhere("usage", u)]);
+    }
+    eprint(cli.usage + "\nerror: " + u);
+    return status_of([syntax.nowhere("usage", u)]);
+}
+
+# Whether voke may use file p: it may read and write only in the directory it starts in and below.
+fn inside(p: str) -> bool uses file.read, env, process("sh") {
+    if find(p, "/") != 0 and paths.project_path(p, "") != "" {
+        return true;
+    }
+    let script = "case $(realpath -m -- \"$1\") in \"$(pwd -P)\"/*) exit 0;; esac; exit 1";
+    match store.sh(script, [p], value_or(env("PATH"), "/usr/bin:/bin"), "./") {
+        case ok(o) {
+            return o.code == 0;
+        }
+        case err(_) {
+            return false;
+        }
+    }
+}
+
 fn run_command(opts: cli.Opts) -> result[int]
     uses console, file.read, file.write, file.delete, clock, env, process("sh") {
     let root = project_root(opts.file);
@@ -239,6 +263,14 @@ fn main()
                 write(help_page);
                 exit(0);
             }
+            for f in [["-f", opts.file], ["--profile", opts.profile]] {
+                if f[1] != "" and not inside(f[1]) {
+                    exit(usage_error(
+                        json,
+                        f[0] + " FILE must be in the current directory or below it, not " + f[1]
+                    ));
+                }
+            }
             match run_command(opts) {
                 case ok(code) {
                     exit(code);
@@ -249,11 +281,7 @@ fn main()
             }
         }
         case err(u) {
-            if json {
-                exit(fail(true, "", [syntax.nowhere("usage", u)]));
-            }
-            eprint(cli.usage + "\nerror: " + u);
-            exit(status_of([syntax.nowhere("usage", u)]));
+            exit(usage_error(json, u));
         }
     }
 }

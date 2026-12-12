@@ -23,6 +23,7 @@ build.vo:status_width uses console
 build.vo:wait_one uses console, file.read, file.write, file.delete, clock, process("sh")
 cli.vo:parse pure
 cli.vo:set_jobs pure
+cli.vo:takes pure
 cli.vo:test "options, targets and overrides" pure
 cli.vo:usage_of pure
 cli.vo:value_after pure
@@ -86,6 +87,7 @@ main.vo:absolute_root uses file.read, process("sh")
 main.vo:diag_text pure
 main.vo:edges pure
 main.vo:fail uses console
+main.vo:inside uses file.read, env, process("sh")
 main.vo:last uses console, file.read
 main.vo:main uses console, file.read("./"), file.write("./"), file.delete("./"), clock, env, process("sh")
 main.vo:node_lines pure
@@ -94,6 +96,7 @@ main.vo:project_root pure
 main.vo:run_command uses console, file.read, file.write, file.delete, clock, env, process("sh")
 main.vo:status_of pure
 main.vo:test "exit status: the command line first, then the build file, then voke's own state" pure
+main.vo:usage_error uses console
 parse.vo:cur pure
 parse.vo:describe pure
 parse.vo:fail pure
@@ -126,6 +129,7 @@ project.vo:from_source uses E
 project.vo:glob_disk uses file.read
 project.vo:join_rel pure
 project.vo:load uses file.read
+project.vo:not_utf8 pure
 project.vo:on_disk pure
 project.vo:outputs_of pure
 project.vo:settled pure
@@ -177,11 +181,13 @@ runner.vo:command_argv pure
 runner.vo:finish_run uses file.read, file.write, file.delete
 runner.vo:gather uses file.read, file.write, file.delete
 runner.vo:has_str pure
+runner.vo:make_dir uses file.write
 runner.vo:prepare uses file.read, file.write, file.delete, process("sh")
 runner.vo:run_job uses file.read, file.write, file.delete, clock, process("sh")
 runner.vo:sandbox_rel pure
 runner.vo:text_of pure
 runner.vo:took pure
+runner.vo:utf8_len pure
 runner.vo:worker uses file.read, file.write, file.delete, clock, process("sh")
 runner.vo:wrapper pure
 sched.vo:check_limits pure
@@ -282,6 +288,7 @@ tests/errors.vo:error_events pure
 tests/errors.vo:expect_error uses file.read, file.write, process("sh")
 tests/errors.vo:test "error: 2,000 instances missing an input at one place are checked in under 5 s" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a bad path in in, out or depfile is reported at the field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a build file that is not UTF-8 is a syntax error at its first bad byte" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a cycle is reported at the rule of a step in it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a likely meant name is suggested, in the text and as the JSON suggestion" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a name defined twice is reported at the second definition" uses file.read("tmp/"), file.write("tmp/"), process("sh")
@@ -299,6 +306,7 @@ tests/errors.vo:test "error: sandbox together with depfile is reported at the de
 tests/errors.vo:test "error: two instances with the same output are reported at the second one's out" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: with --json every error is a JSON line on stdout, with a kind and a place or null" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "help: voke help, --help and -h print the agents page" uses file.read, file.write("tmp/"), process("sh")
+tests/errors.vo:test "usage: -f and --profile outside the current directory are usage errors, not crashes" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/harness.vo:count_status pure
 tests/harness.vo:dir_of pure
 tests/harness.vo:events pure
@@ -331,9 +339,11 @@ tests/parallel.vo:probe_project uses file.read, file.write, process("sh")
 tests/parallel.vo:test "-j: at most N commands run at once, and N do" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "a slow step does not hold back a chain of fast ones beside it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "cache: steps storing the same content at the same moment all succeed" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:test "failure: a step that cannot start has no time, no exit status and no profile event" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "failure: with -k independent steps run and dependents are skipped" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "failure: without -k nothing new starts after a step fails; exit 1 and the summary say so" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "output blocks: two commands printing line by line never interleave" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/parallel.vo:test "output: bytes that are not UTF-8 become U+FFFD and the rest is kept" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:test "pools: at most the pool's size of its commands run at once, and that many do" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/recovery.vo:event_int pure
 tests/recovery.vo:kill_project uses file.read, file.write, process("sh")

@@ -85,7 +85,7 @@ voke last                 # the last build's JSON lines, every command's output 
 voke help                 # everything a program needs to drive voke, as Markdown
 ```
 
-Exit statuses: 0 everything is up to date, 1 a step failed, 2 the command line is wrong (a usage error, an unknown target), 3 the build file has errors, 4 voke could not read or write its own state.
+Exit statuses: 0 everything is up to date, 1 a step failed, 2 the command line is wrong (a usage error, an unknown target), 3 the build file has errors, 4 voke could not read or write its state, the build file or the profile.
 
 ## Repository layout
 

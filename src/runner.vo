@@ -36,13 +36,59 @@ export record JobResult {
     deps: list[str];
 }
 
+# Output as text, each byte that is not part of a UTF-8 character replaced by U+FFFD.
+#     text_of(bytes.from_ints([111, 107, 255, 10])) is "ok\u{FFFD}\n"
+#     text_of(bytes.from_ints([195, 188, 195])) is "\u{FC}\u{FFFD}"
 fn text_of(b: bytes) -> str {
     match bytes.to_text(b) {
         case ok(s) {
             return s;
         }
         case err(_) {
-            return "[" + str(len(b)) + " bytes of output that is not UTF-8]\n";
+        }
+    }
+    let out = new list[str];
+    var start = 0;
+    var i = 0;
+    while i < len(b) {
+        let n = utf8_len(b, i);
+        if n == 0 {
+            push(out, value_or(bytes.to_text(slice(b, start, i)), ""));
+            push(out, "�");
+            set i = i + 1;
+            set start = i;
+        } else {
+            set i = i + n;
+        }
+    }
+    push(out, value_or(bytes.to_text(slice(b, start, len(b))), ""));
+    return join(out, "");
+}
+
+# The length of the UTF-8 character at b[i], or 0 when none starts there.
+fn utf8_len(b: bytes, i: int) -> int {
+    let c = b[i];
+    var n = 0;
+    if c < 128 {
+        return 1;
+    } else if c >= 194 and c < 224 {
+        set n = 2;
+    } else if c >= 224 and c < 240 {
+        set n = 3;
+    } else if c >= 240 and c < 245 {
+        set n = 4;
+    } else {
+        return 0;
+    }
+    if i + n > len(b) {
+        return 0;
+    }
+    match bytes.to_text(slice(b, i, i + n)) {
+        case ok(_) {
+            return n;
+        }
+        case err(_) {
+            return 0;
         }
     }
 }
@@ -73,6 +119,11 @@ fn clear_sandbox(job: Job) -> result[void] uses file.read, process("sh") {
     return ok();
 }
 
+# Makes directory d under base, naming d when it cannot.
+fn make_dir(base: str, d: str) -> result[void] uses file.write {
+    return map_err(fs.make_dir(base + d), fn(e) => d + ": " + e);
+}
+
 # Prepares where the command runs: a fresh sandbox holding the declared inputs, or the project
 # without the old outputs. The directory to run in.
 fn prepare(job: Job) -> result[str] uses file.read, file.write, file.delete, process("sh") {
@@ -84,13 +135,13 @@ fn prepare(job: Job) -> result[str] uses file.read, file.write, file.delete, pro
             try store.copy_file(job.root + f, job.root + rel + "/" + f);
         }
         for o in job.outputs {
-            try fs.make_dir(job.root + rel + "/" + paths.dir(o));
+            try make_dir(job.root + rel + "/", paths.dir(o));
         }
         return ok(job.root + rel + "/");
     }
     for o in job.outputs {
         store.remove_file(job.root + o);
-        try fs.make_dir(job.root + paths.dir(o));
+        try make_dir(job.root, paths.dir(o));
     }
     if job.depfile != "" {
         store.remove_file(job.root + job.depfile);
@@ -195,7 +246,7 @@ export fn run_job(job: Job) -> JobResult
         stdout: "",
         stderr: "",
         error: "",
-        start_ms: now_ms(),
+        start_ms: 0,
         end_ms: 0,
         outs: [],
         deps: []

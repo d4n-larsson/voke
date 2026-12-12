@@ -2,6 +2,7 @@ import eval;
 import graph;
 import parse;
 import paths;
+import std.bytes;
 import std.fs;
 import store;
 import syntax;
@@ -111,6 +112,14 @@ fn stages[E: effects](
     return graph.build(prog, exists);
 }
 
+# The syntax error for a build file that is not UTF-8, at its first bad byte (e names it).
+fn not_utf8(raw: bytes, e: str) -> syntax.Diag {
+    let at = value_or(parse_int(slice(e, len("not UTF-8 at byte "), len(e))), 0);
+    let lines = split(value_or(bytes.to_text(slice(raw, 0, at)), ""), "\n");
+    let pos = new syntax.Pos { line: len(lines), col: len(chars(lines[len(lines) - 1])) + 1 };
+    return syntax.diag(pos, "syntax", "not UTF-8: a build file is UTF-8 text");
+}
+
 # Reads the build file and gives its checked graph.
 export fn load(
     root: str,
@@ -125,7 +134,8 @@ export fn load(
             )
         ]);
     }
-    let src = try map_err(read_file(file), fn(e) => [syntax.nowhere("io", file + ": " + e)]);
+    let raw = try map_err(fs.read_bytes(file), fn(e) => [syntax.nowhere("io", file + ": " + e)]);
+    let src = try map_err(bytes.to_text(raw), fn(e) => [not_utf8(raw, e)]);
     return from_source(
         src,
         overrides,

@@ -128,3 +128,27 @@ test "cache: steps storing the same content at the same moment all succeed"
         expect_eq(harness.voke("samecontent", "build -j 8 a b c d e f g h").code, 0);
     }
 }
+
+test "failure: a step that cannot start has no time, no exit status and no profile event"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule p {\n    out = [\"file/y\"]\n    run = [\"touch\", \"file/y\"]\n}\n";
+    harness.fresh("nostart", [["Vokefile", src], ["file", "x\n"]]);
+    let out = harness.voke("nostart", "build p --json --profile prof.json");
+    expect_eq(out.code, 1);
+    expect(text.contains(out.stdout, "\"ms\":0,\"exit\":null"));
+    expect_eq(
+        harness.step_field(out.stdout, "p", "error"),
+        "cannot prepare the command: file: already exists"
+    );
+    expect_eq(harness.get("nostart", "prof.json"), "{\"traceEvents\":[]}\n");
+    let text_out = harness.voke("nostart", "build p");
+    expect(text.contains(text_out.stdout + text_out.stderr, "== p FAILED\n"));
+}
+
+test "output: bytes that are not UTF-8 become U+FFFD and the rest is kept"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule bin {\n    run = [\"sh\", \"-c\", \"printf 'ok\\\\377bad\\\\n'\"]\n}\n";
+    harness.fresh("notutf8", [["Vokefile", src]]);
+    let out = harness.voke("notutf8", "build bin --json");
+    expect_eq(harness.step_field(out.stdout, "bin", "stdout"), "ok�bad\n");
+}

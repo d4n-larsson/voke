@@ -15,7 +15,7 @@ $ voke last                               # the last build again, every command'
 
 - **Decide by exit status, then read the lines.** 0 everything asked for is up to date, 1 a step
   failed, 2 the command line is wrong, 3 the build file has errors, 4 voke could not read or write its
-  own state under `.voke/`.
+  state under `.voke/`, the build file or the `--profile` file.
 - **Content decides, not time.** Writing a file with the same bytes changes nothing, so there is no
   need to touch or clean anything. `rm -rf .voke` is always safe and makes the next build run
   everything once.
@@ -40,7 +40,7 @@ $ voke last                               # the last build again, every command'
 | `--max-output BYTES` | keep the first and last BYTES/2 of each command's stdout and stderr |
 | `-k` | keep going after a failure |
 | `-j N` | at most N commands at once, 1 to 64 (default 8) |
-| `-f FILE` | another build file; the project is its directory |
+| `-f FILE` | another build file, in the current directory or below; the project is its directory |
 | `--explain` | text output says why each step runs |
 | `--profile FILE` | a Chrome trace of the commands |
 | `NAME=VALUE` | replace the string value of the top-level `let NAME` |
@@ -87,7 +87,7 @@ name at `line`:`col`; for a missing input or an unknown target it is a path or t
 | `usage` | 2 | a bad option or command |
 | `no-build-file` | 2 | no `Vokefile` here (or no `-f` file) |
 | `no-last-build` | 2 | `voke last` before any build ended |
-| `io` | 4 | voke's own state could not be read or written |
+| `io` | 4 | voke's state under `.voke/`, the build file or the `--profile` file could not be read or written |
 
 voke reports every error of the first checking stage that has any (syntax; then names and types;
 then values; then the graph), one per place, sorted by place. Fix them and check again: the next
