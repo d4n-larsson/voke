@@ -27,7 +27,7 @@ status 3. With `--json` each error is a [JSON line](output.md#errors) on stdout 
 | a cycle | `cycle` | the rule of one step in it | `cycle: A -> B -> ... -> A` (instance names) |
 
 Lines and columns count from 1; columns count characters. The errors come sorted by place, one per
-place: a `for` rule whose 100 instances have the same bad path gives one error, naming the first.
+place, so a `for` rule whose 100 instances have the same bad path gives one error, naming the first.
 
 voke checks the file in four stages and reports every error of the first stage that has any, since a
 later stage would only repeat them:
@@ -127,6 +127,7 @@ error: unknown target: nope
 
 The first means the `let` does not exist or its value is not a string. Their kinds are `override`,
 `unknown-target`, `usage` (a bad option or command), `no-build-file` (no `Vokefile` here, or no `-f`
-file), `no-last-build` (`voke last` before any build ended) and `io` (voke could not read or write its state, the build file or the `--profile` file; exit status 4). A file named `.voke`, the
-build file's name before it was `Vokefile`, is an `io` error too, because it is in the way of the
-state directory `.voke/`: rename it to `Vokefile`.
+file), `no-last-build` (`voke last` before any build ended) and `io` (voke could not read or write
+its state, the build file or the `--profile` file; exit status 4). A file named `.voke`, the build
+file's name before it was `Vokefile`, is an `io` error too, because it is in the way of the state
+directory `.voke/`. Rename it to `Vokefile`.

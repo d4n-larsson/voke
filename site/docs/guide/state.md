@@ -49,7 +49,7 @@ later builds keep that until the file changes again.
 
 So after killing voke, let those processes end, or stop them, before building again. Each command runs
 in a process group of its own, whose id is the command's process id; `ps -eo pid,pgid,args` shows what is
-left. When voke is not killed it does this itself: as each command ends, it kills the rest of that
+left. When voke is not killed it does this itself. As each command ends, voke kills the rest of that
 command's group.
 
 Only one voke should run in a project at a time.

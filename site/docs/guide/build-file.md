@@ -93,7 +93,7 @@ Inside the braces come `let`s, evaluated per instance, and fields, each at most 
 Three shapes of rule:
 
 - **`out` and `run`**: a step that makes files. It runs when it is out of date.
-- **`run` and no `out`**: a step that runs every time it is needed: tests, deploys.
+- **`run` and no `out`**: a step that runs every time it is needed, such as tests and deploys.
 - **neither**: an alias for its `in`, such as `rule all { in = outputs("link") }`.
 
 A rule with `out` must have `run`. Paths in `in`, `out` and `depfile`, and `glob` patterns, are relative

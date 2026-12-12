@@ -60,8 +60,8 @@ The `summary` line is last.
 
 `--max-output BYTES` keeps at most BYTES of each command's stdout and of its stderr, in text and in
 JSON: the first and last halves, cut at character boundaries, with a line `[voke: N bytes cut]` where
-the middle was. Without it, output is kept whole. Nothing is lost: [`voke last`](#the-last-build)
-has the whole output. A byte that is not part of a UTF-8 character is shown as U+FFFD (`�`).
+the middle was. Without it, output is kept whole. Either way, [`voke last`](#the-last-build) has
+the whole output. A byte that is not part of a UTF-8 character is shown as U+FFFD (`�`).
 
 ## The last build
 
@@ -125,8 +125,8 @@ digraph voke {
 | `deps` | the steps it depends on: the edges into it |
 | `needed_by` | the steps that depend on it, among those printed: the edges out of it |
 
-So `voke graph --json` answers which step makes a path (`out`), which steps read one (`in`,
-`discovered`), and what a step depends on or is needed by, without parsing DOT.
+A script can read from `voke graph --json` which step makes a path (`out`), which steps read one
+(`in`, `discovered`), and what a step depends on or is needed by, without parsing DOT.
 
 ## Profile
 
@@ -136,6 +136,6 @@ So `voke graph --json` answers which step makes a path (`out`), which steps read
 {"traceEvents":[{"name":"gen","ph":"X","ts":2000,"dur":104000,"pid":1,"tid":1}]}
 ```
 
-There is one complete event per command that ran: `ts` counts microseconds from the start of the build,
+There is one complete event per command that ran. `ts` counts microseconds from the start of the build,
 `dur` is the command's duration, and `tid` is the slot (1 to `-j`) it ran in, so commands in one slot
 never overlap.

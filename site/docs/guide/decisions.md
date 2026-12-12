@@ -49,7 +49,7 @@ cleans the cache; delete `.voke/` to start over (the next build then runs everyt
 
 ## Reasons
 
-`--explain`, `-n` and `--json` give the reasons a step runs, exactly these texts. In JSON each is an
+`--explain`, `-n` and `--json` give the reasons a step runs, worded exactly as below. In JSON each is an
 object instead, its `kind` the text up to the `:` and its `path` (or for `env changed` its `name`) the
 rest: `{"kind":"input changed","path":"src/a.c"}` ([format](../reference/output.md#json-output)).
 

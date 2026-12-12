@@ -39,7 +39,7 @@ voke runs in the directory that holds the build file (the *project*) and keeps i
 
 Options may come anywhere after the command. `build` takes them all; `check`, `graph` and `last` take
 `-f` and `--json`, and another option is a usage error. The FILE of `-f` and `--profile` is in the
-directory voke starts in or below it: voke reads and writes nowhere else.
+directory voke starts in or below it, because voke reads and writes nowhere else.
 
 ## Targets
 

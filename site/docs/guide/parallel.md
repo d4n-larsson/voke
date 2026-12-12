@@ -99,7 +99,7 @@ voke: gen: output not written: build/gen.h
 ## The profile
 
 `--profile FILE` writes the Chrome trace format, which [Perfetto](https://ui.perfetto.dev) and
-`chrome://tracing` open: one complete event per command that ran, on the row of the slot it ran in.
+`chrome://tracing` open. Each command that ran is one complete event, on the row of the slot it ran in.
 
 ```console
 $ voke build -j 4 --profile trace.json

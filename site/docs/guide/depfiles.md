@@ -1,6 +1,6 @@
 # Discovered inputs
 
-A compiler knows which headers a source file includes; the build file does not have to list them. A rule
+A compiler knows which headers a source file includes, so the build file does not have to list them. A rule
 with a `depfile` reads the Make-style dependency file its command writes, and tracks those files as inputs
 from the next build on.
 
@@ -22,8 +22,8 @@ build/main.o: src/main.c src/net.h /usr/include/stdio.h \
 ```
 
 Every dependency of every rule in the file becomes a *discovered input* of the step, and counts from the
-next build on, exactly like a declared one. It counts as the command read it: one changed while the
-command ran makes the next build run the step again.
+next build on, exactly like a declared one. voke records its content as the command read it, so a file
+that changed while the command ran makes the next build run the step again.
 
 ```console
 $ voke build --explain

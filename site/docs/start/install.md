@@ -1,6 +1,6 @@
 # Installing voke
 
-voke is one executable. It runs on Linux. Download a release, or build it from its vo source.
+voke is one executable, and it runs on Linux. Download a release, or build it from its vo source.
 
 ## Download
 
@@ -18,8 +18,8 @@ error: no build file Vokefile here (-f FILE names another)
 ```
 
 That is the expected answer outside a project, because voke looks for a build file named `Vokefile` in the
-current directory. voke also needs `sh` on the `PATH`: it runs every command through it (without letting it
-parse anything), and the commands in your build files need whatever programs they name.
+current directory. voke also needs `sh` on the `PATH`, because it runs every command through it (without letting it
+parse anything). Beyond that, the commands in your build files need whatever programs they name.
 
 ## Build from source
 

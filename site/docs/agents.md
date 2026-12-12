@@ -1,7 +1,7 @@
 # For agents
 
-Everything a program needs to drive voke, on one page, which `voke help` also prints, so it is at
-hand without a network. The rest of this site explains the same things at more length. The whole
+This page holds everything a program needs to drive voke. `voke help` prints it too, so it is at hand
+without a network. The rest of this site explains the same things at more length. The whole
 site is also one text file, [llms-full.txt](https://d4n-larsson.github.io/voke/llms-full.txt).
 
 ## The loop
@@ -19,7 +19,7 @@ $ voke last                               # the last build again, every command'
 - **Content decides, not time.** Writing a file with the same bytes changes nothing, so there is no
   need to touch or clean anything. `rm -rf .voke` is always safe and makes the next build run
   everything once.
-- **Killing voke is safe for its state**, `kill -9` included: the next build finishes as one from
+- **Killing voke is safe for its state**, `kill -9` included. The next build finishes as one from
   scratch would. But a process that a killed command started (a compiler's assembler, anything in the
   background) can outlive voke and go on writing files; let it end before building again.
 - **Targets** are rule names (all their instances), instance names (`compile:src/a.c`) or output
@@ -69,7 +69,7 @@ command: ...`. `stdout_cut`/`stderr_cut` count the bytes `--max-output` left out
 **`summary`** is the last line of a build.
 
 **`error`**: `file`, `line` and `col` are `null` for errors that have no place in the build file.
-`suggestion` is the name or path most likely meant, or `null`: for an undefined name it replaces the
+`suggestion` is the name or path most likely meant, or `null`. For an undefined name it replaces the
 name at `line`:`col`; for a missing input or an unknown target it is a path or target that exists.
 `kind` is one of:
 
@@ -92,8 +92,8 @@ name at `line`:`col`; for a missing input or an unknown target it is a path or t
 | `io` | 4 | voke's state under `.voke/`, the build file or the `--profile` file could not be read or written |
 
 voke reports every error of the first checking stage that has any (syntax; then names and types;
-then values; then the graph), one per place, sorted by place. Fix them and check again: the next
-stage may have more.
+then values; then the graph), one per place, sorted by place. Fix them and check again, since the
+next stage may have more.
 
 **`node`** (`voke graph --json`): one per step. `line`/`col` is where its rule is. `discovered` lists
 the inputs its depfile added at its last build. `deps` are the steps it needs, `needed_by` the steps

@@ -17,8 +17,8 @@ sh -c 'unset PWD; exec "$@"' sh PROGRAM ARGS...
 ```
 
 runs PROGRAM with exactly ARGS. (`sh` exports `PWD` on its own, so it is removed unless the rule names
-`PWD` in `env`.) The grant therefore confines voke's own file access to the project but not the
-commands it runs, which is the nature of a build tool.
+`PWD` in `env`.) The grant therefore confines voke's own file access to the project, but not the
+commands it runs.
 
 For the same reason voke cannot read a program outside the project, such as `/usr/bin/cc`, to hash it.
 `sh` reads it instead (`cat -- PROGRAM`), as it does a program found through `PATH`.
