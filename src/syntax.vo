@@ -158,7 +158,8 @@ fn same_place(a: Pos, b: Pos) -> bool {
 #     len(tidy([nowhere("io", "a"), nowhere("io", "b")])) is 1
 export fn tidy(ds: list[Diag]) -> list[Diag] {
     let sorted = slice(ds, 0, len(ds));
-    sort_by(sorted, fn(d) => d.pos.line * 1000000 + d.pos.col);
+    sort_by(sorted, fn(d) => d.pos.col);
+    sort_by(sorted, fn(d) => d.pos.line);
     let out = new list[Diag];
     for d in sorted {
         if len(out) == 0 or not same_place(out[len(out) - 1].pos, d.pos) {

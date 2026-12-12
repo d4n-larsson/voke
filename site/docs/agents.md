@@ -77,10 +77,10 @@ name at `line`:`col`; for a missing input or an unknown target it is a path or t
 | `undefined` | 3 | a name, function, pool or `outputs()` rule not defined (before this point) |
 | `duplicate` | 3 | a name, rule, pool or instance defined twice |
 | `type` | 3 | a value of the wrong type: `+` of a string and a list, a list where a string goes, ... |
-| `field` | 3 | an unknown field, one given twice, `out` without `run`, an empty `run`, `depfile` with `sandbox` |
+| `field` | 3 | an unknown field, one given twice, `out` without `run`, an empty `run`, `depfile` with `sandbox`, an `env` name that is no variable name |
 | `path` | 3 | a path or glob pattern with `./`, `..` or a leading `/`, or a path under `.voke/` |
-| `duplicate-output` | 3 | two steps make one file |
-| `missing-input` | 3 | an input that no rule makes and is not on disk |
+| `duplicate-output` | 3 | two steps make one file, one `out` names it twice, or one output is inside another |
+| `missing-input` | 3 | an input, or a program in the project, that no rule makes and is not on disk |
 | `cycle` | 3 | steps that need each other; the message names them |
 | `override` | 2 | `NAME=VALUE` for a `let` that does not exist or is not a string |
 | `unknown-target` | 2 | a target that is no rule, instance or output |
@@ -154,7 +154,8 @@ term      = STRING | "true" | "false" | "[" [ expr { "," expr } [ "," ] ] "]"
 
 - Values are strings, booleans and flat lists of strings: a list inside a list is spliced in. `+`
   joins two strings or two lists. No interpolation: `"$x"` is those two characters.
-- Names are defined before use and once. `#` starts a comment.
+- Names are defined before use and once: a rule's `let`s and loop name cannot reuse a top-level
+  name, and `true` and `false` are never names. `#` starts a comment.
 - Functions, run when the file is read: `glob(PATTERN)` (`*`, `?`, `**`; sorted; never an output of a
   rule), `outputs(RULE)` (a rule defined earlier), `stem(PATH)`, `dir(PATH)`, `base(PATH)`.
 - `rule NAME for X in LIST { ... }` makes one step per element, named `NAME:ELEMENT`.

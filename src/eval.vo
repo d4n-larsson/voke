@@ -17,6 +17,7 @@ export record Inst {
     outputs: list[str];
     out_pos: syntax.Pos;
     run: list[str];
+    run_pos: syntax.Pos;
     env: list[str];
     depfile: str;
     pool: str;
@@ -184,6 +185,24 @@ fn check_paths(ps: list[str], pos: syntax.Pos) -> result[void, syntax.Diag] {
     return ok();
 }
 
+# Whether n is a variable name: a letter or `_`, then letters, digits and `_`.
+#     var_name("CC_1") is true
+#     var_name("X=1") is false
+#     var_name("1X") is false
+fn var_name(n: str) -> bool {
+    let cs = chars(n);
+    if len(cs) == 0 {
+        return false;
+    }
+    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_";
+    for i, c in cs {
+        if find(letters, c) < 0 and (i == 0 or find("0123456789", c) < 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn set_field(
     inst: Inst,
     it: syntax.Item,
@@ -203,12 +222,22 @@ fn set_field(
         }
         case "run" {
             set inst.run = as_list(v);
+            set inst.run_pos = it.pos;
             if len(inst.run) == 0 {
                 return err(syntax.diag(it.pos, "field", "run: the command is empty"));
             }
         }
         case "env" {
             set inst.env = as_list(v);
+            for n in inst.env {
+                if not var_name(n) {
+                    return err(syntax.diag(
+                        it.pos,
+                        "field",
+                        "env: not a variable name: \"" + n + "\""
+                    ));
+                }
+            }
         }
         case "depfile" {
             set inst.depfile = as_str(v);
@@ -243,6 +272,7 @@ fn blank(r: syntax.Rule, elem: str) -> Inst {
         outputs: [],
         out_pos: r.pos,
         run: [],
+        run_pos: r.pos,
         env: [],
         depfile: "",
         pool: "",

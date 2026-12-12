@@ -3,9 +3,9 @@
 Five commands, a handful of options, targets, overrides, and exit statuses that a script can rely on.
 
 ```text
-voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]
+voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...] [-- TARGET...]
 voke check [-f FILE] [--json] [NAME=VALUE...]
-voke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...]
+voke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...] [-- TARGET...]
 voke last [-f FILE] [--json]
 voke help
 ```
@@ -44,7 +44,8 @@ directory voke starts in or below it: voke reads and writes nowhere else.
 ## Targets
 
 A target is a rule name (all its instances), an instance name (`compile:src/a.c`) or an output path
-(`build/app`). voke builds the targets and everything they depend on, and nothing else.
+(`build/app`). voke builds the targets and everything they depend on, and nothing else. After `--`,
+every word is a target, so an output named `-v` or `a=b` can be one: `voke build -- -v`.
 
 ```console
 $ voke build link
@@ -69,7 +70,7 @@ error is also an [`error` line](output.md#errors) with its kind.
 $ voke build nope
 error: unknown target: nope
 $ voke build -j 0
-usage: voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]
+usage: voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...] [-- TARGET...]
 error: -j takes a number from 1 to 64, not 0
 $ voke check -j 2
 usage: voke check [-f FILE] [--json] [NAME=VALUE...]

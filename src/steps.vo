@@ -3,6 +3,7 @@ import fingerprint;
 import graph;
 import paths;
 import std.bytes;
+import std.fs;
 import std.option;
 import std.process;
 import std.text;
@@ -215,16 +216,35 @@ export fn record_run(
     i: int,
     d: Decision,
     outs: list[fingerprint.OutHash],
-    deps: list[str]
+    deps: list[str],
+    started: int
 ) -> result[void] uses file.read, file.write, file.delete {
     let inst = ctx.g.insts[i];
     let disc = try discovered(ctx.g, i, deps, ctx.abs_root);
+    let before = new map[str, str];
+    for f in d.obs.disc {
+        set before[f.path] = f.hash;
+    }
     for p in disc {
         remove(ctx.memo, p);
     }
     let obs = clone(d.obs);
-    set obs.disc = file_hashes(ctx, disc);
+    set obs.disc = map(disc, fn(p) => discovered_hash(ctx, p, before, started));
     return record_success(ctx, inst, obs, outs);
+}
+
+# A discovered input as the command read it: hashed before it ran when it was discovered before;
+# otherwise hashed now, or "" (changed) when it was modified after the command started, so that an
+# edit made while the command ran runs it again.
+fn discovered_hash(ctx: Ctx, p: str, before: map[str, str], started: int) -> fingerprint.FileHash
+    uses file.read {
+    if has(before, p) {
+        return new fingerprint.FileHash { path: p, hash: before[p] };
+    }
+    if value_or(fs.modified(ctx.root + p), started) >= started {
+        return new fingerprint.FileHash { path: p, hash: "" };
+    }
+    return new fingerprint.FileHash { path: p, hash: hash_of(ctx, p) };
 }
 
 # Forgets the hashes of a failed step's outputs: they may have changed.

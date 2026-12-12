@@ -24,7 +24,8 @@ rule bundle {
 
 ## After the command
 
-- A file the command created that is not a declared output fails the step with `undeclared output: P`.
+- A file the command created that is not a declared output fails the step with `undeclared output: P`,
+  and so does an empty directory or a link it left that no declared path is in.
 - A declared output it did not write fails it with `output not written: P`.
 - Otherwise voke copies the declared outputs back into the project, with their permissions, and
   removes the directory.

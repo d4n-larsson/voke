@@ -201,7 +201,17 @@ fn dispatch(r: Run, i: int) -> result[void]
     let slot = try free_slot(r);
     set r.slot_step[slot] = i;
     set r.since[i] = now_ms();
-    return map_err(workers.tell(r.ws[slot], job_for(r, i, slot)), workers.worker_error_text);
+    match workers.tell(r.ws[slot], job_for(r, i, slot)) {
+        case ok() {
+            return ok();
+        }
+        case err(e) {
+            # The slot is free again, with a new worker in place of one that may have ended.
+            set r.slot_step[slot] = -1;
+            set r.ws[slot] = value_or(workers.start_worker(runner.worker), r.ws[slot]);
+            return err(workers.worker_error_text(e));
+        }
+    }
 }
 
 fn start_ready(r: Run) uses console, file.read, file.write, file.delete, clock, env, process("sh") {
@@ -268,7 +278,7 @@ fn complete(r: Run, res: runner.JobResult) uses console, file.read, file.write, 
     }
     var error = res.error;
     if error == "" {
-        match steps.record_run(r.ctx, i, r.decisions[i], res.outs, res.deps) {
+        match steps.record_run(r.ctx, i, r.decisions[i], res.outs, res.deps, res.start_ms) {
             case ok() {
             }
             case err(e) {
@@ -309,7 +319,14 @@ fn wait_one(r: Run) uses console, file.read, file.write, file.delete, clock, pro
         }
         case err(e) {
             if e != workers.WorkerError.timed_out {
+                # No worker can answer: what runs is lost, so the build ends instead of waiting.
                 sched.stop(r.s);
+                let running = slice(r.slot_step, 0, len(r.slot_step));
+                for slot, i in running {
+                    if i >= 0 {
+                        complete(r, lost(i, slot, workers.worker_error_text(e)));
+                    }
+                }
             }
         }
     }

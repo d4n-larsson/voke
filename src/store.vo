@@ -110,6 +110,26 @@ fn rewrite_log(root: str, entries: map[str, fingerprint.Entry]) -> result[void]
     return fs.rename(root + tmp_log_name, root + log_name);
 }
 
+# The log's text: all of it, or when it is not UTF-8 its lines that are.
+fn text_or_lines(whole: result[str], raw: bytes) -> str {
+    match whole {
+        case ok(s) {
+            return s;
+        }
+        case err(_) {
+            return utf8_lines(raw);
+        }
+    }
+}
+
+# Whether the log is rewritten: a line was cut (inside a character too), or it holds many more
+# lines than entries.
+#     needs_rewrite("{}\n{", ok("{}\n{"), new map[str, fingerprint.Entry]) is true
+fn needs_rewrite(src: str, whole: result[str], entries: map[str, fingerprint.Entry]) -> bool {
+    let cut = whole != ok(src) or (src != "" and not text.ends_with(src, "\n"));
+    return cut or len(split(src, "\n")) > 2 * len(entries) + 100;
+}
+
 # The lines of b that are UTF-8, each ending in a newline: a line cut inside a character is left out.
 fn utf8_lines(b: bytes) -> str {
     let out = new list[str];
@@ -129,35 +149,39 @@ fn utf8_lines(b: bytes) -> str {
     return join(out, "");
 }
 
+# The log, or the new one when voke was killed between removing the log and renaming the new one
+# into place (a dry run does not rename it).
+fn log_path(root: str) -> str uses file.read {
+    if not is_file(root + log_name) and is_file(root + tmp_log_name) {
+        return root + tmp_log_name;
+    }
+    return root + log_name;
+}
+
 # The last success of each step, by instance name. A log cut short by a kill, or grown long, is
 # rewritten.
 export fn load(root: str, writable: bool) -> result[map[str, fingerprint.Entry]]
     uses file.read, file.write, file.delete {
     if writable {
-        try fs.make_dir(root + ".voke/cache");
-        try fs.make_dir(root + ".voke/blobs");
+        for d in [".voke/cache", ".voke/blobs"] {
+            try map_err(fs.make_dir(root + d), fn(e) => root + d + ": " + e);
+        }
+        if value_or(fs.info(root + log_name), fs.Info.missing) == fs.Info.directory {
+            return err(root + log_name + ": is a directory");
+        }
     }
     if writable and not is_file(root + log_name) and is_file(root + tmp_log_name) {
         try fs.rename(root + tmp_log_name, root + log_name);
     }
-    if not is_file(root + log_name) {
+    let log = log_path(root);
+    if not is_file(log) {
         return ok(new map[str, fingerprint.Entry]);
     }
-    let raw = try fs.read_bytes(root + log_name);
-    var src = "";
-    var damaged = false;
-    match bytes.to_text(raw) {
-        case ok(s) {
-            set src = s;
-        }
-        case err(_) {
-            set src = utf8_lines(raw);
-            set damaged = true;
-        }
-    }
+    let raw = try map_err(fs.read_bytes(log), fn(e) => log + ": " + e);
+    let whole = bytes.to_text(raw);
+    let src = text_or_lines(whole, raw);
     let entries = parse_entries(src);
-    let lines = len(split(src, "\n"));
-    if writable and (damaged or (src != "" and not text.ends_with(src, "\n")) or lines > 2 * len(entries) + 100) {
+    if writable and needs_rewrite(src, whole, entries) {
         try rewrite_log(root, entries);
     }
     return ok(entries);
@@ -271,6 +295,7 @@ export fn restore(root: str, outs: list[fingerprint.OutHash]) -> result[void]
     for o in outs {
         let b = try fs.read_bytes(blob_path(root, o.hash));
         if fingerprint.sha_bytes(b) != o.hash {
+            remove_file(blob_path(root, o.hash));
             return err("damaged cache entry for " + o.path);
         }
         try put_file(root + o.path, b, o.mode);

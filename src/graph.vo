@@ -46,15 +46,32 @@ fn index(prog: eval.Program, errs: list[syntax.Diag]) -> Graph {
         push(g.by_rule[inst.rule], i);
         for o in inst.outputs {
             if has(g.maker, o) {
-                let first = prog.insts[g.maker[o]].name;
-                push(errs, syntax.diag(
-                    inst.out_pos,
-                    "duplicate-output",
-                    "output " + o + " is made by both " + first + " and " + inst.name
-                ));
+                var message = "output " + o + " is given twice";
+                if g.maker[o] != i {
+                    let first = prog.insts[g.maker[o]].name;
+                    set message = "output " + o + " is made by both " + first + " and " + inst.name;
+                }
+                push(errs, syntax.diag(inst.out_pos, "duplicate-output", message));
                 continue;
             }
             set g.maker[o] = i;
+        }
+    }
+    for inst in prog.insts {
+        for o in inst.outputs {
+            var d = paths.dir(o);
+            while d != "." {
+                if has(g.maker, d) {
+                    let other = prog.insts[g.maker[d]].name;
+                    push(errs, syntax.diag(
+                        inst.out_pos,
+                        "duplicate-output",
+                        "output " + o + " is inside output " + d + " of " + other
+                    ));
+                    break;
+                }
+                set d = paths.dir(d);
+            }
         }
     }
     return g;
@@ -152,7 +169,35 @@ export fn build[E: effects](
             }
         }
     }
+    for f, inst in programs(g) {
+        if not exists(f) {
+            push(errs, missing_program(g, inst, f));
+        }
+    }
     return linked(g, errs);
+}
+
+# The programs that are project files no rule makes, each with an instance that runs it.
+fn programs(g: Graph) -> map[str, eval.Inst] {
+    let out = new map[str, eval.Inst];
+    for inst in g.insts {
+        if len(inst.run) > 0 {
+            let f = paths.program_file(inst.run[0]);
+            if f != "" and not has(g.maker, f) and not has(out, f) {
+                set out[f] = inst;
+            }
+        }
+    }
+    return out;
+}
+
+fn missing_program(g: Graph, inst: eval.Inst, f: str) -> syntax.Diag {
+    let d = syntax.diag(
+        inst.run_pos,
+        "missing-input",
+        "no rule makes the program " + f + " and it is not a file in the project"
+    );
+    return syntax.suggest(d, f, keys(g.maker));
 }
 
 fn first_where[E: effects](ps: list[str], exists: fn(str) -> bool uses E) -> option.Option[str]
@@ -169,7 +214,7 @@ fn missing_input(g: Graph, inst: eval.Inst, p: str) -> syntax.Diag {
     let d = syntax.diag(
         inst.in_pos,
         "missing-input",
-        "no rule makes " + p + " and it is not a file"
+        "no rule makes " + p + " and it is not a file in the project"
     );
     return syntax.suggest(d, p, keys(g.maker));
 }

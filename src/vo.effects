@@ -52,6 +52,7 @@ eval.vo:evaluate uses E
 eval.vo:lists_concat pure
 eval.vo:loop_locals pure
 eval.vo:set_field pure
+eval.vo:var_name pure
 fingerprint.vo:entry_of pure
 fingerprint.vo:env_reasons pure
 fingerprint.vo:field pure
@@ -81,7 +82,9 @@ graph.vo:linked pure
 graph.vo:lists_index pure
 graph.vo:maker_of pure
 graph.vo:missing_input pure
+graph.vo:missing_program pure
 graph.vo:needed pure
+graph.vo:programs pure
 graph.vo:topo_order pure
 graph.vo:visit pure
 main.vo:absolute_root uses file.read, process("sh")
@@ -113,6 +116,7 @@ parse.vo:resume pure
 parse.vo:statement pure
 parse.vo:want pure
 parse.vo:want_name pure
+parse.vo:want_new_name pure
 paths.vo:base pure
 paths.vo:dir pure
 paths.vo:glob_match pure
@@ -179,9 +183,10 @@ report.vo:with_newline pure
 runner.vo:clear_sandbox uses file.read, process("sh")
 runner.vo:collect_sandbox uses file.read, file.write, file.delete
 runner.vo:command_argv pure
+runner.vo:declared_paths pure
 runner.vo:finish_run uses file.read, file.write, file.delete
 runner.vo:gather uses file.read, file.write, file.delete
-runner.vo:has_str pure
+runner.vo:leftovers uses file.read
 runner.vo:make_dir uses file.write
 runner.vo:prepare uses file.read, file.write, file.delete, process("sh")
 runner.vo:run_job uses file.read, file.write, file.delete, clock, process("sh")
@@ -215,6 +220,7 @@ sched.vo:test "a step that is not needed never becomes ready" pure
 steps.vo:command_env uses env
 steps.vo:decide uses file.read, env, process("sh")
 steps.vo:discovered pure
+steps.vo:discovered_hash uses file.read
 steps.vo:env_val uses env
 steps.vo:file_hashes uses file.read
 steps.vo:forget_outputs pure
@@ -236,6 +242,8 @@ store.vo:hash_file uses file.read
 store.vo:is_file uses file.read
 store.vo:load uses file.read, file.write, file.delete
 store.vo:load_stamps uses file.read
+store.vo:log_path uses file.read
+store.vo:needs_rewrite pure
 store.vo:not_written uses file.read
 store.vo:parse_entries pure
 store.vo:put_file uses file.write, file.delete
@@ -250,6 +258,7 @@ store.vo:save_stamps uses file.write, file.delete
 store.vo:sh uses file.read, process("sh")
 store.vo:stamped_hash uses file.read
 store.vo:store_blob uses file.read, file.write, file.delete
+store.vo:text_or_lines pure
 store.vo:utf8_lines pure
 store.vo:write_manifest uses file.write, file.delete
 store.vo:write_whole uses file.write, file.delete
@@ -297,15 +306,20 @@ tests/errors.vo:test "error: a likely meant name is suggested, in the text and a
 tests/errors.vo:test "error: a name defined twice is reported at the second definition" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a name used before it is defined is reported at the name" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a path under .voke/ and a glob pattern with ./ or .. are path errors" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: a program in the project that no rule makes and is not on disk is a missing input" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a syntax error is reported at the offending token" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: a value of the wrong type is reported at the expression" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: an env name that is no variable name is reported at the field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: an input that no rule makes and is not on disk is reported at the in field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: an old build file named .voke is refused with exit 4 and told to be renamed" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: an output given twice, and an output inside another, are duplicate outputs" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: an undeclared pool is reported at the pool field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: an unknown field, a field given twice and out without run are reported at the field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: an unknown target and a usage error exit 2" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: errors on a line longer than a million characters still sort by place" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: every error in the file is reported, sorted by place, one line each" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: sandbox together with depfile is reported at the depfile field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/errors.vo:test "error: true and false are never names, and a rule's names never hide the file's" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: two instances with the same output are reported at the second one's out" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: with --json every error is a JSON line on stdout, with a kind and a place or null" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "help: voke help, --help and -h print the agents page" uses file.read, file.write("tmp/"), process("sh")
@@ -333,8 +347,10 @@ tests/harness.vo:voke_env uses file.read, process("sh")
 tests/harness.vo:voke_timed uses file.read, process("sh")
 tests/isolation.vo:test "discovered inputs: a changed header reruns the step, a path outside the project is ignored" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "discovered inputs: a generated file the step does not depend on fails it" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/isolation.vo:test "discovered inputs: a header edited while the command runs runs the step again" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "outputs: an output that is a link out of the project fails its step, without a crash" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "sandbox: a program found through a relative PATH entry runs" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/isolation.vo:test "sandbox: an empty directory or a link to a directory left behind is an undeclared output" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/isolation.vo:test "sandbox: declared outputs come back, reading an undeclared file or leaving one fails, only env names are set" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/parallel.vo:count_files uses file.read
 tests/parallel.vo:max_count uses file.read
@@ -362,6 +378,7 @@ tests/recovery.vo:test "load: built again with nothing changed in under 5 s" use
 tests/recovery.vo:test "load: built again with one source changed runs exactly two commands" uses console, file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/recovery.vo:test "log: a line cut inside a UTF-8 character is dropped like any cut line" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/recovery.vo:test "profile: --profile writes one complete event per command, in slots that never overlap" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/recovery.vo:test "state: a damaged cached copy is replaced, a dry run reads a log left half renamed, and broken state is named" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 typecheck.vo:call_type pure
 typecheck.vo:check pure
 typecheck.vo:check_item pure

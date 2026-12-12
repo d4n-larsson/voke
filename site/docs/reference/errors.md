@@ -10,15 +10,20 @@ status 3. With `--json` each error is a [JSON line](output.md#errors) on stdout 
 | a syntax error | `syntax` | the offending token | `expected` |
 | a build file that is not UTF-8 | `syntax` | the first byte that is not | `not UTF-8` |
 | a name used before it is defined, or not at all | `undefined` | the name | `undefined: NAME` |
-| a name defined twice | `duplicate` | the second definition | `already defined: NAME` |
+| a name defined twice, a rule's `let` or loop name that is also a top-level `let` | `duplicate` | the second definition | `already defined: NAME` |
+| `true` or `false` as the name of a `let` or a loop | `syntax` | the name | `expected a name` |
 | a value of the wrong type (`+` of a string and a list, a list for `depfile`, ...) | `type` | the expression | `type` |
 | an unknown field, a field given twice, `out` without `run` | `field` | the field | the field's name |
+| an `env` name that is not a variable name (a letter or `_`, then letters, digits and `_`) | `field` | the `env` field | `not a variable name` |
 | `sandbox = true` together with `depfile` | `field` | the `depfile` field | `depfile` |
 | an undeclared pool | `undefined` | the `pool` field | `undefined pool` |
 | a bad path in `in`, `out` or `depfile`, or one under `.voke/` | `path` | the field | the path |
 | a `glob` pattern with `./`, `..` or a leading `/` | `path` | the call | the pattern |
 | two instances with the same output | `duplicate-output` | the second one's `out` | `P` and both instance names |
-| an input that no rule makes and that is not a file on disk | `missing-input` | the `in` field | `no rule makes P` |
+| an output given twice in one `out` | `duplicate-output` | the `out` field | `output P is given twice` |
+| an output inside another output (`d` and `d/x`) | `duplicate-output` | the inner one's `out` | `output P is inside output D` |
+| an input that no rule makes and that is not a file in the project | `missing-input` | the `in` field | `no rule makes P` |
+| a program in the project (`tools/gen.sh`, `./gen`) that no rule makes and that is not a file | `missing-input` | the `run` field | `no rule makes the program P` |
 | a cycle | `cycle` | the rule of one step in it | `cycle: A -> B -> ... -> A` (instance names) |
 
 Lines and columns count from 1; columns count characters. The errors come sorted by place, one per

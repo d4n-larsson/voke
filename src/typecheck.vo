@@ -126,6 +126,9 @@ fn check_rule(globals: map[str, str], r: syntax.Rule, errs: list[syntax.Diag]) {
                 push(errs, d);
             }
         }
+        if has(globals, r.loop_var) {
+            push(errs, syntax.diag(r.loop_pos, "duplicate", "already defined: " + r.loop_var));
+        }
         set sc.names[r.loop_var] = "str";
     }
     let fields = new map[str, syntax.Pos];
@@ -150,7 +153,7 @@ fn check_item(
     it: syntax.Item
 ) -> result[void, syntax.Diag] {
     if it.is_let {
-        if has(sc.names, it.name) {
+        if has(sc.names, it.name) or has(sc.outer, it.name) {
             return err(syntax.diag(it.pos, "duplicate", "already defined: " + it.name));
         }
         match expr_type(sc, it.value) {

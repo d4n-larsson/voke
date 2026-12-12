@@ -29,7 +29,8 @@ There are three kinds of value: strings, booleans and lists of strings.
   `["cc", cflags, "-c"]` is four strings.
 - **`+` joins two strings or two lists.** Anything else, a string and a list for instance, is an error.
 - **Names are defined before they are used, and once.** A rule's `let`s and its loop name form a scope
-  inside the file's.
+  inside the file's, and cannot reuse a name the file defined before them. `true` and `false` are
+  values, never names.
 
 ```voke
 let cc     = "cc"

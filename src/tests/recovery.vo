@@ -187,3 +187,29 @@ test "log: a line cut inside a UTF-8 character is dropped like any cut line"
     expect_eq(harness.statuses(out.stdout)["a"], "restored");
     expect_eq(harness.statuses(harness.voke("utf8cut", "build --json").stdout)["a"], "uptodate");
 }
+
+test "state: a damaged cached copy is replaced, a dry run reads a log left half renamed, and broken state is named"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule a {\n    in = [\"src\"]\n    out = [\"o\"]\n    run = [\"sh\", \"-c\", \"cat src > o\"]\n}\nrule all {\n    in = [\"o\"]\n}\n";
+    harness.fresh("state", [["Vokefile", src], ["src", "1\n"]]);
+    let _ = harness.voke("state", "build");
+    harness.put("state", "src", "2\n");
+    let _ = harness.voke("state", "build");
+    let _ = harness.sh_in("state", [], "for f in .voke/blobs/*; do printf junk > \"$f\"; done");
+    harness.put("state", "src", "1\n");
+    expect_eq(harness.statuses(harness.voke("state", "build --json").stdout)["a"], "ran");
+    harness.put("state", "src", "2\n");
+    let _ = harness.voke("state", "build");
+    harness.put("state", "src", "1\n");
+    expect_eq(harness.statuses(harness.voke("state", "build --json").stdout)["a"], "restored");
+    let _ = harness.sh_in("state", [], "mv .voke/log .voke/log.tmp");
+    expect_eq(harness.statuses(harness.voke("state", "build -n --json").stdout)["a"], "uptodate");
+    let _ = harness.sh_in("state", [], "rm -f .voke/log.tmp && mkdir .voke/log");
+    let dir = harness.voke("state", "build");
+    expect_eq(dir.code, 4);
+    expect_eq(dir.stderr, "error: .voke/log: is a directory\n");
+    let _ = harness.sh_in("state", [], "rm -rf .voke && mkdir .voke && touch .voke/blobs");
+    let file = harness.voke("state", "build");
+    expect_eq(file.code, 4);
+    expect(text.starts_with(file.stderr, "error: .voke/blobs: "));
+}

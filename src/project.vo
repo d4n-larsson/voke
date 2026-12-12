@@ -255,7 +255,7 @@ test "checker: two instances with the same output are at the second one's out" {
 test "checker: an input no rule makes and not on disk is at the in field" {
     expect_eq(
         first_error("rule r {\n  in = [\"a.txt\", \"b.txt\"]\n}"),
-        "2:3: no rule makes b.txt and it is not a file"
+        "2:3: no rule makes b.txt and it is not a file in the project"
     );
 }
 
@@ -319,9 +319,9 @@ test "checker: every output made twice and every missing input, and a cycle" {
     let src = "rule a {\n  in = [\"b\", \"gone\"]\n  out = [\"a\"]\n  run = [\"t\"]\n}\nrule b {\n  in = [\"a\"]\n  out = [\"b\", \"a\"]\n  run = [\"t\"]\n}\nrule z {\n  in = [\"lost\"]\n}\n";
     expect_eq(errors(src), [
         "1:6: cycle: cycle: a -> b -> a",
-        "2:3: missing-input: no rule makes gone and it is not a file",
+        "2:3: missing-input: no rule makes gone and it is not a file in the project",
         "8:3: duplicate-output: output a is made by both a and b",
-        "12:3: missing-input: no rule makes lost and it is not a file"
+        "12:3: missing-input: no rule makes lost and it is not a file in the project"
     ]);
 }
 

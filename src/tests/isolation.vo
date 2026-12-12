@@ -85,3 +85,22 @@ test "outputs: an output that is a link out of the project fails its step, witho
         "output sl is a link out of the project"
     );
 }
+
+test "sandbox: an empty directory or a link to a directory left behind is an undeclared output"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule d {\n    out = [\"out/d.txt\"]\n    run = [\"sh\", \"-c\", \"mkdir empty && touch out/d.txt\"]\n    sandbox = true\n}\nrule l {\n    out = [\"l.txt\"]\n    run = [\"sh\", \"-c\", \"ln -s .. up && touch l.txt\"]\n    sandbox = true\n}\n";
+    harness.fresh("leftdir", [["Vokefile", src]]);
+    let out = harness.voke("leftdir", "build -k --json d l");
+    expect_eq(out.code, 1);
+    expect_eq(harness.step_field(out.stdout, "d", "error"), "undeclared output: empty");
+    expect_eq(harness.step_field(out.stdout, "l", "error"), "undeclared output: up");
+}
+
+test "discovered inputs: a header edited while the command runs runs the step again"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule cc {\n    in = [\"m.c\"]\n    out = [\"m.o\"]\n    depfile = \"m.d\"\n    run = [\"sh\", \"-c\", \"cat m.c h.h > m.o; printf 'm.o: m.c h.h\\\\n' > m.d; echo edited >> h.h\"]\n}\nrule all {\n    in = [\"m.o\"]\n}\n";
+    harness.fresh("editrun", [["Vokefile", src], ["m.c", "c\n"], ["h.h", "h\n"]]);
+    expect_eq(harness.voke("editrun", "build").code, 0);
+    let again = harness.voke("editrun", "build --json");
+    expect_eq(harness.reasons(again.stdout, "cc"), ["input changed: h.h"]);
+}

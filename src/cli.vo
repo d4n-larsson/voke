@@ -1,10 +1,10 @@
 import std.text;
 
-const synopsis = "voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]\nvoke check [-f FILE] [--json] [NAME=VALUE...]\nvoke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...]\nvoke last [-f FILE] [--json]\nvoke help";
+const synopsis = "voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...] [-- TARGET...]\nvoke check [-f FILE] [--json] [NAME=VALUE...]\nvoke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...] [-- TARGET...]\nvoke last [-f FILE] [--json]\nvoke help";
 
 # The usage text for a command line: its command's synopsis, or every command's.
 #     usage(["check", "x"]) is "usage: voke check [-f FILE] [--json] [NAME=VALUE...]"
-#     usage(["make"]) is "usage: voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]\n       voke check [-f FILE] [--json] [NAME=VALUE...]\n       voke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...]\n       voke last [-f FILE] [--json]\n       voke help"
+#     usage(["make"]) is "usage: voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...] [-- TARGET...]\n       voke check [-f FILE] [--json] [NAME=VALUE...]\n       voke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...] [-- TARGET...]\n       voke last [-f FILE] [--json]\n       voke help"
 export fn usage(argv: list[str]) -> str {
     let lines = split(synopsis, "\n");
     if len(argv) > 0 {
@@ -106,6 +106,12 @@ export fn parse(argv: list[str]) -> result[Opts] {
     var i = 1;
     while i < len(argv) {
         let a = argv[i];
+        if a == "--" {
+            for t in slice(argv, i + 1, len(argv)) {
+                push(o.targets, t);
+            }
+            break;
+        }
         if any(takes("build"), fn(t) => t == a) and not any(takes(o.command), fn(t) => t == a) {
             return err("voke " + o.command + " does not take " + a);
         }
@@ -189,6 +195,15 @@ test "options, targets and overrides" {
             expect_eq(o.overrides["cc"], "gcc");
             expect(o.keep_going and o.json and o.file == "x/Vokefile" and o.jobs == 8);
             expect_eq(o.max_output, 100);
+        }
+        case err(e) {
+            expect_eq(e, "");
+        }
+    }
+    match parse(["build", "-k", "--", "-odd", "a=b"]) {
+        case ok(o) {
+            expect_eq(o.targets, ["-odd", "a=b"]);
+            expect_eq(len(o.overrides), 0);
         }
         case err(e) {
             expect_eq(e, "");

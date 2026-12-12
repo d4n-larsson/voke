@@ -51,6 +51,15 @@ fn want_name(p: Parser) -> result[syntax.Tok, syntax.Diag] {
     return want(p, "name", "a name");
 }
 
+# A name being defined: `true` and `false` are values, never names.
+fn want_new_name(p: Parser) -> result[syntax.Tok, syntax.Diag] {
+    let t = cur(p);
+    if t.kind == "name" and (t.text == "true" or t.text == "false") {
+        return err(fail(t, "expected a name, found `" + t.text + "` (a boolean)"));
+    }
+    return want_name(p);
+}
+
 fn parse_args(p: Parser, close: str) -> result[list[syntax.Expr], syntax.Diag] {
     let items = new list[syntax.Expr];
     while cur(p).kind != close {
@@ -106,7 +115,12 @@ fn parse_expr(p: Parser) -> result[syntax.Expr, syntax.Diag] {
 }
 
 fn parse_item(p: Parser, is_let: bool) -> result[syntax.Item, syntax.Diag] {
-    let name = try want_name(p);
+    var name = cur(p);
+    if is_let {
+        set name = try want_new_name(p);
+    } else {
+        set name = try want_name(p);
+    }
     let _ = try want(p, "=", "`=`");
     let value = try parse_expr(p);
     return ok(new syntax.Item { is_let: is_let, name: name.text, pos: name.pos, value: value });
@@ -124,7 +138,7 @@ fn parse_rule(p: Parser) -> result[syntax.Rule, syntax.Diag] {
     };
     if cur(p).kind == "name" and cur(p).text == "for" {
         let _ = next(p);
-        let var_tok = try want_name(p);
+        let var_tok = try want_new_name(p);
         set r.loop_var = var_tok.text;
         set r.loop_pos = var_tok.pos;
         let kw = cur(p);

@@ -154,10 +154,11 @@ fn prepare(job: Job) -> result[str] uses file.read, file.write, file.delete, pro
 fn collect_sandbox(job: Job) -> result[void] uses file.read, file.write, file.delete {
     let rel = sandbox_rel(job);
     let base = job.root + rel + "/";
-    let found = try fs.walk(job.root + rel);
-    for f in found {
-        let p = slice(f, len(base), len(f));
-        if not has_str(job.outputs, p) and not has_str(job.copy_in, p) {
+    let declared = declared_paths([job.outputs, job.copy_in]);
+    let left = new list[str];
+    try leftovers(base, "", left);
+    for p in left {
+        if not has(declared, p) {
             return err("undeclared output: " + p);
         }
     }
@@ -172,8 +173,38 @@ fn collect_sandbox(job: Job) -> result[void] uses file.read, file.write, file.de
     return ok();
 }
 
-fn has_str(xs: list[str], x: str) -> bool {
-    return any(xs, fn(y) => y == x);
+# What a command left under base+rel: every file, link or other entry, and every empty directory.
+fn leftovers(base: str, rel: str, out: list[str]) -> result[void] uses file.read {
+    let entries = try fs.list_dir(base + rel);
+    if len(entries) == 0 and rel != "" {
+        push(out, slice(rel, 0, len(rel) - 1));
+    }
+    for e in entries {
+        let p = rel + e.name;
+        if e.info == fs.Info.directory and not e.link {
+            try leftovers(base, p + "/", out);
+        } else {
+            push(out, p);
+        }
+    }
+    return ok();
+}
+
+# The paths a sandboxed command may leave: the given ones and their directories.
+#     len(declared_paths([["a/b/c"], ["d"]])) is 4
+fn declared_paths(lists: list[list[str]]) -> map[str, bool] {
+    let out = new map[str, bool];
+    for ps in lists {
+        for p in ps {
+            set out[p] = true;
+            var d = paths.dir(p);
+            while d != "." {
+                set out[d] = true;
+                set d = paths.dir(d);
+            }
+        }
+    }
+    return out;
 }
 
 # Hashes the outputs, keeps them in the cache, and reads the depfile.

@@ -192,7 +192,7 @@ test "error: with --json every error is a JSON line on stdout, with a kind and a
     expect_eq(value_or(json.text_field(first, "event"), ""), "error");
     harness.put("err_json", "Vokefile", "rule all {\n    in = [\"a.txt\", \"b.txt\"]\n}\n");
     expect_eq(error_events(harness.voke("err_json", "build --json").stdout), [
-        "missing-input Vokefile:2:5 no rule makes b.txt and it is not a file"
+        "missing-input Vokefile:2:5 no rule makes b.txt and it is not a file in the project"
     ]);
     harness.put("err_json", "Vokefile", "rule all {\n    in = [\"a.txt\"]\n}\n");
     let cases = [
@@ -309,4 +309,47 @@ test "usage: -f and --profile outside the current directory are usage errors, no
         expect(text.contains(out.stderr, "must be in the current directory or below it"));
     }
     expect_eq(harness.sh_in("outside", [], "exec ../../voke check -f \"$PWD/Vokefile\"").code, 0);
+}
+
+test "error: true and false are never names, and a rule's names never hide the file's"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    expect_error("err_bool_name", "let true = \"x\"\n", "1:5", ["`true`"]);
+    let loop = "rule r for false in [\"a\"] {\n    run = [\"true\"]\n}\n";
+    expect_error("err_bool_loop", loop, "1:12", ["`false`"]);
+    let shadow = "let cc = \"gcc\"\nrule r {\n    let cc = \"clang\"\n    run = [cc]\n}\n";
+    expect_error("err_shadow_let", shadow, "3:9", ["already defined: cc"]);
+    let shadow_loop = "let f = \"x\"\nrule r for f in [\"a\"] {\n    run = [\"true\", f]\n}\n";
+    expect_error("err_shadow_loop", shadow_loop, "2:12", ["already defined: f"]);
+}
+
+test "error: an env name that is no variable name is reported at the field"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule r {\n    run = [\"true\"]\n    env = [\"X=1\"]\n}\n";
+    expect_error("err_env_name", src, "3:5", ["not a variable name: \"X=1\""]);
+}
+
+test "error: an output given twice, and an output inside another, are duplicate outputs"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let twice = "rule c {\n    out = [\"a\", \"a\"]\n    run = [\"true\"]\n}\n";
+    expect_error("err_out_twice", twice, "2:5", ["output a is given twice"]);
+    let inside = "rule d {\n    out = [\"d\"]\n    run = [\"true\"]\n}\nrule e {\n    out = [\"d/x\"]\n    run = [\"true\"]\n}\n";
+    expect_error("err_out_inside", inside, "6:5", ["output d/x is inside output d of d"]);
+}
+
+test "error: a program in the project that no rule makes and is not on disk is a missing input"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    let src = "rule r {\n    run = [\"tools/gen.sh\"]\n}\n";
+    expect_error("err_no_program", src, "2:5", ["no rule makes the program tools/gen.sh"]);
+}
+
+test "error: errors on a line longer than a million characters still sort by place"
+    uses file.read("tmp/"), file.write("tmp/"), process("sh") {
+    harness.fresh("err_long", [["Vokefile", ""]]);
+    let script = "{ printf 'let a = \"'; head -c 1000000 /dev/zero | tr '\\\\0' x; printf '\" + b\\nlet c = d\\n'; } > Vokefile";
+    let _ = harness.sh_in("err_long", [], script);
+    let out = harness.voke("err_long", "check");
+    expect_eq(out.code, 3);
+    let lines = split(out.stderr, "\n");
+    expect(text.starts_with(lines[0], "Vokefile:1:"));
+    expect(text.starts_with(lines[1], "Vokefile:2:"));
 }
