@@ -55,7 +55,14 @@ The documentation is at <https://d4n-larsson.github.io/voke/>. It has a getting-
 
 ## Getting started
 
-Requirements: Linux and the [vo toolchain](https://d4n-larsson.github.io/volang/start/install/), 0.25.0 or later.
+On x86-64 Linux, download the executable from the [latest release](https://github.com/d4n-larsson/voke/releases/latest):
+
+```sh
+curl -fLO https://github.com/d4n-larsson/voke/releases/latest/download/voke-linux-x86_64
+install -m 755 voke-linux-x86_64 ~/.local/bin/voke
+```
+
+To build from source you need Linux and the [vo toolchain](https://d4n-larsson.github.io/volang/start/install/), 0.25.0 or later.
 
 ```sh
 make                       # builds ./voke: one executable, no runtime needed
