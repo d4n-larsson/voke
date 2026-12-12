@@ -174,7 +174,7 @@ fn usage_error(json: bool, u: str) -> int uses console {
     if json {
         return fail(true, "", [syntax.nowhere("usage", u)]);
     }
-    eprint(cli.usage + "\nerror: " + u);
+    eprint(cli.usage(args()) + "\nerror: " + u);
     return status_of([syntax.nowhere("usage", u)]);
 }
 

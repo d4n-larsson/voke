@@ -135,7 +135,12 @@ test "error: an unknown target and a usage error exit 2"
     expect(text.contains(out.stderr, "error: unknown target: nope"));
     let usage = harness.voke("err_target", "build -j 0");
     expect_eq(usage.code, 2);
-    expect(text.contains(usage.stderr, "usage:"));
+    expect(text.starts_with(usage.stderr, "usage: voke build [-f FILE] [-j N]"));
+    let check_usage = harness.voke("err_target", "check -j 2");
+    expect_eq(
+        check_usage.stderr,
+        "usage: voke check [-f FILE] [--json] [NAME=VALUE...]\nerror: voke check does not take -j\n"
+    );
     let fine = harness.voke("err_target", "check");
     expect_eq(fine.code, 0);
     expect_eq(fine.stdout + fine.stderr, "");

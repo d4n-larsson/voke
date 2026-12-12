@@ -25,6 +25,7 @@ cli.vo:parse pure
 cli.vo:set_jobs pure
 cli.vo:takes pure
 cli.vo:test "options, targets and overrides" pure
+cli.vo:usage pure
 cli.vo:usage_of pure
 cli.vo:value_after pure
 cli.vo:word pure

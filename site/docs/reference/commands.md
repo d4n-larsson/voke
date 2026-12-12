@@ -3,7 +3,7 @@
 Five commands, a handful of options, targets, overrides, and exit statuses that a script can rely on.
 
 ```text
-voke build [OPTIONS] [TARGET...] [NAME=VALUE...]
+voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]
 voke check [-f FILE] [--json] [NAME=VALUE...]
 voke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...]
 voke last [-f FILE] [--json]
@@ -69,6 +69,9 @@ error is also an [`error` line](output.md#errors) with its kind.
 $ voke build nope
 error: unknown target: nope
 $ voke build -j 0
-usage: voke build|check|graph|last|help [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]
+usage: voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]
 error: -j takes a number from 1 to 64, not 0
+$ voke check -j 2
+usage: voke check [-f FILE] [--json] [NAME=VALUE...]
+error: voke check does not take -j
 ```

@@ -1,6 +1,22 @@
 import std.text;
 
-export const usage = "usage: voke build|check|graph|last|help [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]";
+const synopsis = "voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]\nvoke check [-f FILE] [--json] [NAME=VALUE...]\nvoke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...]\nvoke last [-f FILE] [--json]\nvoke help";
+
+# The usage text for a command line: its command's synopsis, or every command's.
+#     usage(["check", "x"]) is "usage: voke check [-f FILE] [--json] [NAME=VALUE...]"
+#     usage(["make"]) is "usage: voke build [-f FILE] [-j N] [-k] [-n] [--explain] [--json] [--max-output BYTES] [--profile FILE] [TARGET...] [NAME=VALUE...]\n       voke check [-f FILE] [--json] [NAME=VALUE...]\n       voke graph [-f FILE] [--json] [TARGET...] [NAME=VALUE...]\n       voke last [-f FILE] [--json]\n       voke help"
+export fn usage(argv: list[str]) -> str {
+    let lines = split(synopsis, "\n");
+    if len(argv) > 0 {
+        let head = "voke " + argv[0];
+        for l in lines {
+            if l == head or text.starts_with(l, head + " ") {
+                return "usage: " + l;
+            }
+        }
+    }
+    return "usage: " + join(lines, "\n       ");
+}
 
 export record Opts {
     command: str;
