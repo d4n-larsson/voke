@@ -44,7 +44,7 @@ order of importance, and what has been done.
    (commands, exit statuses, every JSON line, error kinds, reasons, the language, jq recipes), an
    `llms.txt` index, and `llms-full.txt`, every page as one ~58 KB file, made by `make site`.
    `voke help` (and `--help`, `-h`) prints the agents page, so an agent with no network has it too;
-   `make` turns the page into `src/help.vo`, and a test checks the two match.
+   vo's `embed` carries the page in the executable.
 10. **Suggested fixes.** *Done.* An undefined name, function, pool or `outputs()` rule, an unknown
     field, a missing input, an unknown target or override suggests the closest known one: in text
     ``(did you mean `src`?)``, in JSON a `suggestion` field. Not for usage errors (an unknown option

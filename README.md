@@ -55,7 +55,7 @@ The documentation is at <https://d4n-larsson.github.io/voke/>. It has a getting-
 
 ## Getting started
 
-Requirements: Linux and the [vo toolchain](https://d4n-larsson.github.io/volang/start/install/), 0.24.0 or later.
+Requirements: Linux and the [vo toolchain](https://d4n-larsson.github.io/volang/start/install/), 0.25.0 or later.
 
 ```sh
 make                       # builds ./voke: one executable, no runtime needed

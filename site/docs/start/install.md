@@ -5,7 +5,7 @@ voke is one executable, built from its vo source with the vo toolchain. It runs 
 ## Prerequisites
 
 - Linux (x86-64, ARM64 or RISC-V 64, wherever vo runs).
-- The vo toolchain, 0.24.0 or later (see [installing vo](https://d4n-larsson.github.io/volang/start/install/)).
+- The vo toolchain, 0.25.0 or later (see [installing vo](https://d4n-larsson.github.io/volang/start/install/)).
 - `sh` on the `PATH`. voke runs every command through it (without letting it parse anything), and the
   commands in your build files need whatever programs they name.
 

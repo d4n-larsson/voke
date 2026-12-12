@@ -2,7 +2,6 @@ import build;
 import cli;
 import fingerprint;
 import graph;
-import help;
 import paths;
 import project;
 import report;
@@ -165,6 +164,9 @@ fn last(opts: cli.Opts, root: str) -> int uses console, file.read {
     }
 }
 
+# The page `voke help` prints: the page for agents on the site, carried in the executable.
+const help_page = embed("../site/docs/agents.md");
+
 # A build file from before voke kept its state in .voke/ is named .voke.
 const old_name = "a file .voke is in the way of voke's state directory .voke/: rename it to Vokefile";
 
@@ -234,7 +236,7 @@ fn main()
     match cli.parse(argv) {
         case ok(opts) {
             if opts.command == "help" {
-                write(help.page());
+                write(help_page);
                 exit(0);
             }
             match run_command(opts) {

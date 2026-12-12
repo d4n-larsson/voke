@@ -1,4 +1,4 @@
-# voke: build, test and the documentation site. VO names the vo toolchain (0.24.0 or later).
+# voke: build, test and the documentation site. VO names the vo toolchain (0.25.0 or later).
 VO ?= vo
 SITE_VENV := build/site-venv
 
@@ -7,16 +7,8 @@ SITE_VENV := build/site-venv
 
 all: voke
 
-voke: src/*.vo src/vo.effects
+voke: src/*.vo src/vo.effects site/docs/agents.md
 	$(VO) build src/main.vo -o voke
-
-# `voke help` prints the agents page: src/help.vo holds it as vo source, one string per line.
-src/help.vo: site/docs/agents.md
-	{ printf '# The page `voke help` prints, made from site/docs/agents.md by make: do not edit.\n\n'; \
-	  printf 'export fn page() -> str {\n    let lines = [\n'; \
-	  sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/        "/' -e '$$!s/$$/",/' -e '$$s/$$/"/' $<; \
-	  printf '    ];\n    return join(lines, "\\n") + "\\n";\n}\n'; } > $@
-	$(VO) fmt $@
 
 # The whole quality gate: the build, every test, the checker and the formatter.
 test: voke

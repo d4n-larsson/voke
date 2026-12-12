@@ -82,7 +82,6 @@ graph.vo:missing_input pure
 graph.vo:needed pure
 graph.vo:topo_order pure
 graph.vo:visit pure
-help.vo:page pure
 main.vo:absolute_root uses file.read, process("sh")
 main.vo:diag_text pure
 main.vo:edges pure
@@ -293,7 +292,7 @@ tests/errors.vo:test "error: every error in the file is reported, sorted by plac
 tests/errors.vo:test "error: sandbox together with depfile is reported at the depfile field" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: two instances with the same output are reported at the second one's out" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/errors.vo:test "error: with --json every error is a JSON line on stdout, with a kind and a place or null" uses file.read("tmp/"), file.write("tmp/"), process("sh")
-tests/errors.vo:test "help: voke help, --help and -h print the agents page, which src/help.vo holds unchanged" uses file.read, file.write("tmp/"), process("sh")
+tests/errors.vo:test "help: voke help, --help and -h print the agents page" uses file.read, file.write("tmp/"), process("sh")
 tests/harness.vo:count_status pure
 tests/harness.vo:dir_of pure
 tests/harness.vo:events pure

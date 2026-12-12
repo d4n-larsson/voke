@@ -1,4 +1,3 @@
-import help;
 import std.json;
 import std.text;
 import tests.harness;
@@ -261,10 +260,9 @@ test "error: an old build file named .voke is refused with exit 4 and told to be
     expect(not harness.exists("err_old_name", ".voke/log"));
 }
 
-test "help: voke help, --help and -h print the agents page, which src/help.vo holds unchanged"
+test "help: voke help, --help and -h print the agents page"
     uses file.read, file.write("tmp/"), process("sh") {
     let page = value_or(read_file("site/docs/agents.md"), "<missing>");
-    expect_eq(help.page(), page);
     harness.fresh("help", []);
     for cmd in ["help", "--help", "-h"] {
         let out = harness.voke("help", cmd);

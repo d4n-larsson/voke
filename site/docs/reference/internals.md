@@ -36,7 +36,6 @@ commands it runs, which is the nature of a build tool.
 | `src/store.vo` | `.voke/`: the log, the cache, file stamps |
 | `src/depfile.vo` | the depfile parser |
 | `src/report.vo`, `src/cli.vo` | text, JSON, DOT and trace output, the status line; the command line |
-| `src/help.vo` | the page `voke help` prints, made from `site/docs/agents.md` by `make` (a test checks they match) |
 
 ## Running commands
 
