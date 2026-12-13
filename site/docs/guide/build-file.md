@@ -48,7 +48,7 @@ All of them are evaluated when the file is read.
 | `glob(PATTERN)` | the files matching PATTERN, sorted by bytes; `*` and `?` match within a path segment, `**` matches zero or more whole segments; never a file under `.voke/` and never an output of a rule |
 | `outputs(RULE)` | every output of RULE, a rule defined *earlier* in the file: all its instances in order, each instance's outputs in order |
 | `stem(PATH)` | the last segment without its last extension: `src/net/http.c` → `http`, `a.tar.gz` → `a.tar`, `Makefile` → `Makefile` |
-| `dir(PATH)` | everything before the last `/`, or `.` |
+| `dir(PATH)` | everything before the last `/`: `.` when there is none, `/` for a path just under the root |
 | `base(PATH)` | the last segment |
 
 `glob` leaves out the outputs of rules even when they are on disk from an earlier build, so a rule over

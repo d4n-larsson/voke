@@ -5,7 +5,7 @@ build.vo:decide_ready uses console, file.read, file.write, file.delete, env, pro
 build.vo:dispatch uses file.read, file.write, file.delete, clock, env, process("sh")
 build.vo:dry_run uses console, file.read, env, process("sh")
 build.vo:emit uses console
-build.vo:finish_build uses console, file.write, file.delete, clock
+build.vo:finish_build uses console, file.write, clock
 build.vo:finish_now uses console
 build.vo:free_slot uses file.read, file.write, file.delete, clock, process("sh")
 build.vo:handle uses console, file.read, file.write, file.delete, env, process("sh")
@@ -117,16 +117,10 @@ parse.vo:statement pure
 parse.vo:want pure
 parse.vo:want_name pure
 parse.vo:want_new_name pure
-paths.vo:base pure
-paths.vo:dir pure
-paths.vo:glob_match pure
 paths.vo:glob_root pure
 paths.vo:is_state pure
 paths.vo:program_file pure
 paths.vo:project_path pure
-paths.vo:seg_match pure
-paths.vo:segs_match pure
-paths.vo:stem pure
 paths.vo:valid pure
 project.vo:errors pure
 project.vo:first_error pure
@@ -253,15 +247,14 @@ store.vo:remove_file uses file.delete
 store.vo:restore uses file.read, file.write, file.delete
 store.vo:reusable pure
 store.vo:rewrite_log uses file.write, file.delete
-store.vo:save_last uses file.write, file.delete
-store.vo:save_stamps uses file.write, file.delete
+store.vo:save_last uses file.write
+store.vo:save_stamps uses file.write
 store.vo:sh uses file.read, process("sh")
 store.vo:stamped_hash uses file.read
 store.vo:store_blob uses file.read, file.write, file.delete
 store.vo:text_or_lines pure
 store.vo:utf8_lines pure
 store.vo:write_manifest uses file.write, file.delete
-store.vo:write_whole uses file.write, file.delete
 syntax.vo:advance pure
 syntax.vo:diag pure
 syntax.vo:distance pure
@@ -281,7 +274,7 @@ syntax.vo:suggest pure
 syntax.vo:tidy pure
 tests/decisions.vo:chain uses file.read, file.write, process("sh")
 tests/decisions.vo:test "cache: an input changed and changed back is restored, not run, with its executable bit" uses file.read("tmp/"), file.write("tmp/"), process("sh")
-tests/decisions.vo:test "cache: an output is restored, and copied out of a sandbox, with its permissions" uses file.read("tmp/"), file.write("tmp/"), process("sh")
+tests/decisions.vo:test "cache: an output is restored, and copied out of a sandbox, with its permissions; .voke/ is private" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "early cutoff: a step whose input is rebuilt with the same bytes stays up to date" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "output: --max-output keeps the head and tail of a command's output and says how much was cut" uses file.read("tmp/"), file.write("tmp/"), process("sh")
 tests/decisions.vo:test "output: every JSON line voke writes has the schema version v 1" uses file.read("tmp/"), file.write("tmp/"), process("sh")

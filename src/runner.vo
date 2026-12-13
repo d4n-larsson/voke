@@ -1,8 +1,8 @@
 import depfile;
 import fingerprint;
-import paths;
 import std.bytes;
 import std.fs;
+import std.path;
 import std.process;
 import std.text;
 import std.workers;
@@ -135,13 +135,13 @@ fn prepare(job: Job) -> result[str] uses file.read, file.write, file.delete, pro
             try store.copy_file(job.root + f, job.root + rel + "/" + f);
         }
         for o in job.outputs {
-            try make_dir(job.root + rel + "/", paths.dir(o));
+            try make_dir(job.root + rel + "/", path.dir(o));
         }
         return ok(job.root + rel + "/");
     }
     for o in job.outputs {
         store.remove_file(job.root + o);
-        try make_dir(job.root, paths.dir(o));
+        try make_dir(job.root, path.dir(o));
     }
     if job.depfile != "" {
         store.remove_file(job.root + job.depfile);
@@ -197,10 +197,10 @@ fn declared_paths(lists: list[list[str]]) -> map[str, bool] {
     for ps in lists {
         for p in ps {
             set out[p] = true;
-            var d = paths.dir(p);
+            var d = path.dir(p);
             while d != "." {
                 set out[d] = true;
-                set d = paths.dir(d);
+                set d = path.dir(d);
             }
         }
     }

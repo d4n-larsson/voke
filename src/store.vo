@@ -1,9 +1,9 @@
 import fingerprint;
-import paths;
 import std.bytes;
 import std.fs;
 import std.json;
 import std.option;
+import std.path;
 import std.process;
 import std.text;
 
@@ -16,8 +16,8 @@ const tmp_log_name = ".voke/log.tmp";
 const last_name = ".voke/last";
 
 # Deletes a file if it is there.
-export fn remove_file(path: str) uses file.delete {
-    match fs.delete(path) {
+export fn remove_file(p: str) uses file.delete {
+    match fs.delete(p) {
         case ok() {
         }
         case err(_) {
@@ -26,8 +26,8 @@ export fn remove_file(path: str) uses file.delete {
 }
 
 # The SHA-256 of a file's bytes, or "" when it cannot be read.
-export fn hash_file(path: str) -> str uses file.read {
-    match fs.read_bytes(path) {
+export fn hash_file(p: str) -> str uses file.read {
+    match fs.read_bytes(p) {
         case ok(b) {
             return fingerprint.sha_bytes(b);
         }
@@ -37,9 +37,9 @@ export fn hash_file(path: str) -> str uses file.read {
     }
 }
 
-# Whether there is a file at path.
-export fn is_file(path: str) -> bool uses file.read {
-    match fs.info(path) {
+# Whether there is a file at p.
+export fn is_file(p: str) -> bool uses file.read {
+    match fs.info(p) {
         case ok(i) {
             return i != fs.Info.missing and i != fs.Info.directory;
         }
@@ -49,9 +49,9 @@ export fn is_file(path: str) -> bool uses file.read {
     }
 }
 
-# What is wrong with an output that is not a file at path: a link out of the project, or nothing.
-export fn not_written(path: str, o: str) -> str uses file.read {
-    match fs.info(path) {
+# What is wrong with an output that is not a file at p: a link out of the project, or nothing.
+export fn not_written(p: str, o: str) -> str uses file.read {
+    match fs.info(p) {
         case err(e) {
             if e == "link outside the scope" {
                 return "output " + o + " is a link out of the project";
@@ -166,6 +166,8 @@ export fn load(root: str, writable: bool) -> result[map[str, fingerprint.Entry]]
         for d in [".voke/cache", ".voke/blobs"] {
             try map_err(fs.make_dir(root + d), fn(e) => root + d + ": " + e);
         }
+        # Command output, cached contents and records: no one else's to read.
+        try map_err(fs.set_mode(root + ".voke", "700"), fn(e) => root + ".voke: " + e);
         if value_or(fs.info(root + log_name), fs.Info.missing) == fs.Info.directory {
             return err(root + log_name + ": is a directory");
         }
@@ -188,8 +190,8 @@ export fn load(root: str, writable: bool) -> result[map[str, fingerprint.Entry]]
 }
 
 # Keeps the JSON lines of the build that just ended, for `voke last`.
-export fn save_last(root: str, lines: str) -> result[void] uses file.write, file.delete {
-    return write_whole(root + last_name, bytes.from_text(lines), "");
+export fn save_last(root: str, lines: str) -> result[void] uses file.write {
+    return fs.write_atomic(root + last_name, bytes.from_text(lines));
 }
 
 # The JSON lines of the last build that ended, or none.
@@ -209,16 +211,6 @@ export fn append(root: str, e: fingerprint.Entry) -> result[void] uses file.writ
     return fs.append_file(root + log_name, entry_line(e));
 }
 
-# Writes a file whole: under a temporary name first, then renamed into place.
-export fn write_whole(path: str, b: bytes, tmp_suffix: str) -> result[void]
-    uses file.write, file.delete {
-    let tmp = path + ".tmp" + tmp_suffix;
-    try fs.write_bytes(tmp, b);
-    try fs.set_mode(tmp, "600");
-    remove_file(path);
-    return fs.rename(tmp, path);
-}
-
 fn blob_path(root: str, hash: str) -> str {
     return root + ".voke/blobs/" + hash;
 }
@@ -226,23 +218,23 @@ fn blob_path(root: str, hash: str) -> str {
 # Keeps the content of a file in the cache.
 export fn store_blob(root: str, hash: str, b: bytes, tmp_suffix: str) -> result[void]
     uses file.read, file.write, file.delete {
-    let path = blob_path(root, hash);
-    if is_file(path) {
+    let p = blob_path(root, hash);
+    if is_file(p) {
         return ok();
     }
-    # Not write_whole: a blob is never removed to be replaced, so a step storing the same content at
-    # the same moment never sees it missing.
-    let tmp = path + ".tmp" + tmp_suffix;
+    # Never removed to be replaced, so a step storing the same content at the same moment never sees it
+    # missing.
+    let tmp = p + ".tmp" + tmp_suffix;
     try fs.write_bytes(tmp, b);
     try fs.set_mode(tmp, "600");
-    match fs.rename(tmp, path) {
+    match fs.rename(tmp, p) {
         case ok() {
             return ok();
         }
         case err(e) {
             remove_file(tmp);
             # Another step stored the same content meanwhile.
-            if is_file(path) {
+            if is_file(p) {
                 return ok();
             }
             return err(e);
@@ -254,21 +246,26 @@ record Manifest {
     outs: list[fingerprint.OutHash];
 }
 
-# Records that fingerprint fp gave these outputs (their contents already stored).
+# Records that fingerprint fp gave these outputs (their contents already stored). Written under a
+# temporary name and renamed, so whole or absent; not with fs.write_atomic, whose sync would cost each
+# step that runs a millisecond or more.
 export fn write_manifest(root: str, fp: str, outs: list[fingerprint.OutHash]) -> result[void]
     uses file.write, file.delete {
     let j = try json.write_json(json.to_json(new Manifest { outs: outs }));
-    return write_whole(root + ".voke/cache/" + fp, bytes.from_text(j), "");
+    let p = root + ".voke/cache/" + fp;
+    try fs.write_bytes(p + ".tmp", bytes.from_text(j));
+    remove_file(p);
+    return fs.rename(p + ".tmp", p);
 }
 
 # The outputs fingerprint fp gave before, if the cache has them.
 export fn read_manifest(root: str, fp: str) -> option.Option[list[fingerprint.OutHash]]
     uses file.read {
-    let path = root + ".voke/cache/" + fp;
-    if not is_file(path) {
+    let p = root + ".voke/cache/" + fp;
+    if not is_file(p) {
         return option.Option.none;
     }
-    match read_file(path) {
+    match read_file(p) {
         case ok(src) {
             match json.parse_json(src) {
                 case ok(j) {
@@ -309,11 +306,11 @@ export fn restore(root: str, outs: list[fingerprint.OutHash]) -> result[void]
 }
 
 # Writes a file whole, with its directories and its permission bits.
-export fn put_file(path: str, b: bytes, mode: str) -> result[void] uses file.write, file.delete {
-    try fs.make_dir(paths.dir(path));
-    remove_file(path);
-    try fs.write_bytes(path, b);
-    return fs.set_mode(path, mode);
+export fn put_file(p: str, b: bytes, mode: str) -> result[void] uses file.write, file.delete {
+    try fs.make_dir(path.dir(p));
+    remove_file(p);
+    try fs.write_bytes(p, b);
+    return fs.set_mode(p, mode);
 }
 
 # Copies a file, its permission bits included.
@@ -363,25 +360,24 @@ export fn load_stamps(root: str) -> map[str, Stamp] uses file.read {
 }
 
 # Keeps the stamps for the next build.
-export fn save_stamps(root: str, stamps: map[str, Stamp]) -> result[void]
-    uses file.write, file.delete {
+export fn save_stamps(root: str, stamps: map[str, Stamp]) -> result[void] uses file.write {
     let j = try json.write_json(json.to_json(stamps));
-    return write_whole(root + stamps_name, bytes.from_text(j), "");
+    return fs.write_atomic(root + stamps_name, bytes.from_text(j));
 }
 
 # The hash of a file ("" when it is not a file), from its stamp when that still holds; a new
 # stamp, read at a build that started at `started`, is recorded in stamps.
-export fn stamped_hash(path: str, key: str, stamps: map[str, Stamp], started: int) -> str
+export fn stamped_hash(p: str, key: str, stamps: map[str, Stamp], started: int) -> str
     uses file.read {
-    match fs.info(path) {
+    match fs.info(p) {
         case ok(i) {
             match i {
                 case file(size) {
-                    let m = value_or(fs.modified(path), -1);
+                    let m = value_or(fs.modified(p), -1);
                     if has(stamps, key) and reusable(stamps[key], m, size) {
                         return stamps[key].hash;
                     }
-                    let h = hash_file(path);
+                    let h = hash_file(p);
                     if h != "" and m >= 0 {
                         set stamps[key] = new Stamp {
                             modified: m,

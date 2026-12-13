@@ -7,11 +7,14 @@ scratch would give, once no process the killed build started is still writing fi
 
 ## What is in `.voke/`
 
+It holds copies of outputs and what commands printed, so each build makes the directory readable by its
+owner only (mode 700).
+
 | Path | Holds |
 |---|---|
 | `log` | one JSON line per success: the step's name, what it depended on and the hashes of its outputs; the last line of a step wins |
 | `cache/FP` | the outputs fingerprint FP gave: their paths, hashes and permissions |
-| `blobs/HASH` | file contents, by SHA-256, readable by their owner only |
+| `blobs/HASH` | file contents, by SHA-256 |
 | `last` | the JSON lines of the last build that ended, for [`voke last`](../reference/output.md#the-last-build) |
 | `stamps` | each file's modification time, size and hash, so unchanged files are not read again |
 | `sandbox/N` | the directory a sandboxed command runs in, while it runs |

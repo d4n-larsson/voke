@@ -5,6 +5,7 @@ import graph;
 import paths;
 import project;
 import report;
+import std.path;
 import steps;
 import store;
 import syntax;
@@ -53,7 +54,7 @@ test "exit status: the command line first, then the build file, then voke's own 
 }
 
 fn project_root(file: str) -> str {
-    let d = paths.dir(file);
+    let d = path.dir(file);
     if d == "." {
         return "";
     }

@@ -1,4 +1,4 @@
-# voke: build, test and the documentation site. VO names the vo toolchain (0.26.0 or later).
+# voke: build, test and the documentation site. VO names the vo toolchain (0.28.0 or later).
 VO ?= vo
 SITE_VENV := build/site-venv
 

@@ -4,6 +4,7 @@ import parse;
 import paths;
 import std.bytes;
 import std.fs;
+import std.path;
 import store;
 import syntax;
 import typecheck;
@@ -58,7 +59,7 @@ export fn glob_disk(root: str, pattern: str) -> list[str] uses file.read {
     } else {
         walk_into(root, start + "/", found);
     }
-    let out = filter(found, fn(p) => paths.glob_match(pattern, p));
+    let out = filter(found, fn(p) => path.glob_match(pattern, p));
     sort(out);
     return out;
 }
@@ -148,7 +149,7 @@ export fn load(
 fn on_disk(src: str, files: list[str]) -> result[graph.Graph, list[syntax.Diag]] {
     let glob: fn(str) -> list[str] = fn(pattern) => filter(
         files,
-        fn(f) => paths.glob_match(pattern, f)
+        fn(f) => path.glob_match(pattern, f)
     );
     return from_source(src, new map[str, str], glob, fn(p) => any(files, fn(f) => f == p));
 }

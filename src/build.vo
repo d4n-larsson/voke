@@ -332,8 +332,7 @@ fn wait_one(r: Run) uses console, file.read, file.write, file.delete, clock, pro
     }
 }
 
-fn finish_build(r: Run, marks: list[bool]) -> result[int]
-    uses console, file.write, file.delete, clock {
+fn finish_build(r: Run, marks: list[bool]) -> result[int] uses console, file.write, clock {
     clear_status(r);
     for i, needed in marks {
         if needed and not has(r.reported, i) {

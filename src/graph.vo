@@ -1,6 +1,7 @@
 import eval;
 import paths;
 import std.option;
+import std.path;
 import syntax;
 
 export record Graph {
@@ -59,7 +60,7 @@ fn index(prog: eval.Program, errs: list[syntax.Diag]) -> Graph {
     }
     for inst in prog.insts {
         for o in inst.outputs {
-            var d = paths.dir(o);
+            var d = path.dir(o);
             while d != "." {
                 if has(g.maker, d) {
                     let other = prog.insts[g.maker[d]].name;
@@ -70,7 +71,7 @@ fn index(prog: eval.Program, errs: list[syntax.Diag]) -> Graph {
                     ));
                     break;
                 }
-                set d = paths.dir(d);
+                set d = path.dir(d);
             }
         }
     }

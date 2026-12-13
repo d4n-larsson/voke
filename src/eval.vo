@@ -1,4 +1,5 @@
 import paths;
+import std.path;
 import syntax;
 
 export variant Value {
@@ -100,13 +101,13 @@ fn call[E: effects](
             return ok(Value.l(slice(ctx.rule_outs[arg], 0, len(ctx.rule_outs[arg]))));
         }
         case "stem" {
-            return ok(Value.s(paths.stem(arg)));
+            return ok(Value.s(path.stem(arg)));
         }
         case "dir" {
-            return ok(Value.s(paths.dir(arg)));
+            return ok(Value.s(path.dir(arg)));
         }
         else {
-            return ok(Value.s(paths.base(arg)));
+            return ok(Value.s(path.base(arg)));
         }
     }
 }
