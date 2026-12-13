@@ -55,7 +55,8 @@ The documentation is at <https://d4n-larsson.github.io/voke/>. It has a getting-
 
 ## Getting started
 
-On x86-64 Linux, download the executable from the [latest release](https://github.com/d4n-larsson/voke/releases/latest):
+On x86-64 Linux, download the executable from the [latest release](https://github.com/d4n-larsson/voke/releases/latest)
+(on ARM64, write `aarch64` for `x86_64`):
 
 ```sh
 curl -fLO https://github.com/d4n-larsson/voke/releases/latest/download/voke-linux-x86_64

@@ -5,7 +5,8 @@ voke is one executable, and it runs on Linux. Download a release, or build it fr
 ## Download
 
 Each [release](https://github.com/d4n-larsson/voke/releases) has a statically linked executable for
-x86-64 Linux, which needs neither vo nor the source tree:
+x86-64 Linux, `voke-linux-x86_64`, and one for ARM64 Linux, `voke-linux-aarch64`. Neither needs vo or the
+source tree. On ARM64, write `aarch64` for `x86_64` below:
 
 ```console
 $ curl -fLO https://github.com/d4n-larsson/voke/releases/latest/download/voke-linux-x86_64
@@ -23,7 +24,7 @@ parse anything). Beyond that, the commands in your build files need whatever pro
 
 ## Build from source
 
-On other architectures, or to change voke, build it. You need:
+On RISC-V, or to change voke, build it. You need:
 
 - Linux (x86-64, ARM64 or RISC-V 64, wherever vo runs).
 - The vo toolchain, 0.26.0 or later (see [installing vo](https://d4n-larsson.github.io/volang/start/install/)).

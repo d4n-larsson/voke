@@ -230,14 +230,19 @@ export fn store_blob(root: str, hash: str, b: bytes, tmp_suffix: str) -> result[
     if is_file(path) {
         return ok();
     }
-    match write_whole(path, b, tmp_suffix) {
+    # Not write_whole: a blob is never removed to be replaced, so a step storing the same content at
+    # the same moment never sees it missing.
+    let tmp = path + ".tmp" + tmp_suffix;
+    try fs.write_bytes(tmp, b);
+    try fs.set_mode(tmp, "600");
+    match fs.rename(tmp, path) {
         case ok() {
             return ok();
         }
         case err(e) {
+            remove_file(tmp);
             # Another step stored the same content meanwhile.
             if is_file(path) {
-                remove_file(path + ".tmp" + tmp_suffix);
                 return ok();
             }
             return err(e);
