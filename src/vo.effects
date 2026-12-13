@@ -187,7 +187,6 @@ runner.vo:run_job uses file.read, file.write, file.delete, clock, process("sh")
 runner.vo:sandbox_rel pure
 runner.vo:text_of pure
 runner.vo:took pure
-runner.vo:utf8_len pure
 runner.vo:worker uses file.read, file.write, file.delete, clock, process("sh")
 runner.vo:wrapper pure
 sched.vo:check_limits pure

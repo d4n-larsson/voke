@@ -39,7 +39,7 @@ export record Entry {
 
 # The SHA-256 of some text, in hex.
 export fn sha(s: str) -> str {
-    return bytes.to_hex(crypto.sha256(bytes.from_text(s)));
+    return crypto.sha256_hex(s);
 }
 
 # The SHA-256 of some bytes, in hex.
